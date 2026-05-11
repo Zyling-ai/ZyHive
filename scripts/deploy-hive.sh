@@ -16,7 +16,10 @@ cd "$REPO_ROOT"
 VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null || echo dev)}"
 HOST="<REDACTED_PROD_IP>"
 USER="root"
-PASSWORD="${HIVE_ROOT_PASS:-<REDACTED_ROOT_PASS>}"
+# B017 fix: hardcoded password removed. Set HIVE_ROOT_PASS env var (or
+# use SSH key auth — recommended). The previous fallback default has
+# been REVOKED at the server.
+PASSWORD="${HIVE_ROOT_PASS:?需要设置 HIVE_ROOT_PASS env var (deploy aborted)}"
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "▶ 部署 ZyHive 到 <REDACTED_PROD_HOST>"
