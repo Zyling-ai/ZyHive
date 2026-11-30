@@ -27,6 +27,7 @@ type AgentInfo struct {
 	Description  string                  `json:"description,omitempty"`
 	Model        string                  `json:"model"`
 	ModelID      string                  `json:"modelId,omitempty"`
+	ChannelIDs   []string                `json:"channelIds,omitempty"`
 	ToolIDs      []string                `json:"toolIds,omitempty"`
 	SkillIDs     []string                `json:"skillIds,omitempty"`
 	AvatarColor  string                  `json:"avatarColor,omitempty"`
@@ -39,12 +40,22 @@ type AgentInfo struct {
 }
 
 func agentToInfo(a *agent.Agent) AgentInfo {
+	var chIDs []string
+	if len(a.Channels) > 0 {
+		chIDs = make([]string, 0, len(a.Channels))
+		for _, ch := range a.Channels {
+			if ch.Enabled && ch.ID != "" {
+				chIDs = append(chIDs, ch.ID)
+			}
+		}
+	}
 	return AgentInfo{
 		ID:           a.ID,
 		Name:         a.Name,
 		Description:  a.Description,
 		Model:        a.Model,
 		ModelID:      a.ModelID,
+		ChannelIDs:   chIDs,
 		ToolIDs:      a.ToolIDs,
 		SkillIDs:     a.SkillIDs,
 		AvatarColor:  a.AvatarColor,

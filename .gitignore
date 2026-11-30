@@ -1,6 +1,7 @@
 # Go
 /bin/
 /dist/
+/zyhive-*
 *.exe
 *.test
 vendor/
@@ -8,6 +9,7 @@ vendor/
 # UI
 ui/node_modules/
 ui/dist/
+/ui_dist/
 # vue-tsc emits .js files alongside .ts/.vue when running -b incremental — never commit
 ui/src/**/*.js
 ui/src/**/*.vue.js
@@ -18,7 +20,13 @@ ui/*.tsbuildinfo
 
 # Runtime
 aipanel.json
+zyhive.json
 agents/
+/cron/
+/projects/
+*.db
+*.db-wal
+*.db-shm
 *.log
 .DS_Store
 /aipanel

@@ -20,6 +20,7 @@ const currentVersion = ref<string>('')
 const updateStatus = ref<UpdateStatus | null>(null)
 const updateRunning = ref(false)
 const restartDetected = ref(false)
+const restartTimedOut = ref(false)
 const checkResult = ref<{ hasUpdate: boolean; latest: string; releaseUrl?: string } | null>(null)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -70,6 +71,7 @@ function startPolling() {
 
 function waitForRestart() {
   stopRestartWait()
+  restartTimedOut.value = false
   const started = Date.now()
   const tick = async () => {
     try {
@@ -78,6 +80,7 @@ function waitForRestart() {
       if (newVer && newVer !== currentVersion.value) {
         currentVersion.value = newVer
         restartDetected.value = true
+        restartTimedOut.value = false
         stopRestartWait()
         return
       }
@@ -85,7 +88,8 @@ function waitForRestart() {
       // 重启中 502 / 断连正常，继续等
     }
     if (Date.now() - started > 90_000) {
-      restartDetected.value = true
+      // Do NOT fake restartDetected=true on timeout — surface unknown/timed-out state honestly.
+      restartTimedOut.value = true
       stopRestartWait()
     }
   }
@@ -135,6 +139,7 @@ async function startUpgrade(targetVersion: string) {
   if (updateRunning.value) return  // 已经在跑，防重入
   updateRunning.value = true
   restartDetected.value = false
+  restartTimedOut.value = false
   updateStatus.value = null
   try {
     await updateApi.apply(targetVersion)
@@ -156,6 +161,7 @@ export function useUpdater() {
     updateStatus,
     updateRunning,
     restartDetected,
+    restartTimedOut,
     checkResult,
     // actions
     initFromBackend,

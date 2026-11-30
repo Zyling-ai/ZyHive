@@ -326,16 +326,13 @@ func (h *publicChatHandler) runPublic(
 	store := session.NewStore(sessionDir)
 	toolRegistry := newPublicToolRegistry(workspaceDir, agentID, sessionID)
 
-	// ── Network: auto-upsert web visitor as contact + inject Layer-2 summary.
-	var extraCtx string
+	// ── Network: auto-upsert web visitor as contact for admin CRM tracking,
+	// but do NOT inject internal contact notes back into the unauthenticated
+	// public system prompt (prevents leaking admin annotations).
 	if visitorToken != "" {
 		nstore := network.NewStore(workspaceDir)
-		// Bug 2: 统一走 FallbackDisplayName — 对 Web 访客这里"Web 访客"作为
-		// 首选名, token 前缀兜底（visitorToken 可能是长 sid）.
 		name := network.FallbackDisplayName(visitorToken, "Web 访客")
-		if _, nerr := nstore.Resolve(network.SourceWeb, visitorToken, name); nerr == nil {
-			extraCtx = nstore.Summary(network.MakeID(network.SourceWeb, visitorToken))
-		}
+		_, _ = nstore.Resolve(network.SourceWeb, visitorToken, name)
 	}
 
 	r := runner.New(runner.Config{
@@ -348,8 +345,8 @@ func (h *publicChatHandler) runPublic(
 		Tools:         toolRegistry,
 		SupportsTools: false,
 		Session:       store,
-		ExtraContext:  extraCtx,
 		ToolAudit:     toolaudit.New(filepath.Dir(workspaceDir)),
+		PublicMode:    true,
 	})
 
 	var fullResponse strings.Builder
