@@ -30,7 +30,7 @@ require("needs: [supply-chain, candidate-install-update]" in WORKFLOW, "promotio
 require("run: gh release edit \"$VERSION\" --repo \"$REPOSITORY\" --draft=false --latest" in WORKFLOW,
         "promotion must be the only publication transition")
 require(WORKFLOW.count("--draft=false") == 1, "workflow must contain exactly one publication transition")
-for runner in ("ubuntu-latest", "ubuntu-24.04-arm", "macos-15-intel", "macos-14"):
+for runner in ("ubuntu-latest", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"):
     require(runner in WORKFLOW, f"missing native candidate runner: {runner}")
 
 draft_at = SCRIPT.index("--draft")
