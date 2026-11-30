@@ -23,14 +23,13 @@ curl -fsSL https://install.zyling.ai/install | bash
 
 ## 你可以用它做什么
 
-- 创建多个 AI 成员，分别配置身份、行为风格、模型、记忆、技能和工具权限；
-- 在 Web 管理界面对话，并持久化会话、用量、工作区文件与工具审计；
-- 通过成员关系、共享项目和受控派遣组织协作；
-- 配置 Cron、Telegram、飞书和公开 Web 聊天等运行入口；
-- 使用全局与成员两层工具策略，以及 `allow` / `deny` / `ask` 审批；
-- 备份、恢复和在线更新单机实例。
+- **5 大收敛工作台**：围绕 `工作台`、`团队`、`自动化`、`知识`、`设置` 组织日常协作（所有旧路径自动兼容重定向），内置一键团队模板快速启动；
+- **2026 现代化多模型引擎**：原生支持 Anthropic（Prompt Caching + Extended Thinking）、OpenAI（Responses API + Chat Completions + 推理模型）、Google Gemini、DeepSeek、Ollama 等，并按模型上下文窗口自动调节压缩阈值与缓存折扣计费；
+- **双向 MCP 与开放 Agent Skills**：内置纯 Go MCP Client（stdio 最小环境隔离 + SSRF 防护 Streamable HTTP）与 ZyHive MCP Server（`POST /api/mcp`），兼容开放 `SKILL.md`（YAML frontmatter + `scripts/` + `references/`）技能规范；
+- **持久化运行引擎与 Trace 瀑布图**：基于零 CGO 纯 Go SQLite（WAL）持久化每一次 Run、Step（模型/工具/压缩）与检查点，支持重启自动恢复、一键重试与 OpenTelemetry GenAI Trace 导出；
+- **多渠道与安全治理**：支持 Telegram、飞书和严格隔离的公开 Web 聊天；全局与成员两层工具策略（`allow` / `deny` / `ask` 审批 + `group:mcp`）、全量工具审计，以及单机备份恢复与在线更新。
 
-这些能力并非都在所有配置下自动可用：模型、外部渠道和网络工具需要相应凭据；aiteam 自治经济模块默认关闭且属于 Labs。请以[功能状态](docs/reference/feature-status.md)为准。
+这些能力并非都在所有配置下自动可用：模型、外部渠道和 MCP 服务需要相应凭据或地址。实验性的 `aiteam`、`SkillOpt` 与 `ACP` 模块已在架构收敛中移除，聚焦核心 AI 团队操作系统能力；完整边界见[功能状态](docs/reference/feature-status.md)。
 
 ## 按角色阅读
 

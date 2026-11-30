@@ -15,7 +15,7 @@
 - [成员与聊天](user-guide/agents-and-chat.md)
 - [工作区、记忆与通讯录](user-guide/workspace-memory-network.md)
 - [模型、工具策略与审批](user-guide/models-tools-approvals.md)
-- [技能与 SkillOpt](user-guide/skills-and-skillopt.md)
+- [开放 Agent Skills（SKILL.md）](user-guide/skills-and-skillopt.md)
 - [目标、Cron、项目与后台任务](user-guide/goals-cron-projects-tasks.md)
 - [Telegram、飞书与公开 Web 渠道](user-guide/channels.md)
 - [用量、审计与日志](user-guide/usage-audit-logs.md)
@@ -58,7 +58,7 @@
 ## 治理、实验与历史
 
 - [文档治理](governance/README.md) · [覆盖矩阵](governance/coverage-matrix.md) · [开源与商业边界](governance/commercial-boundaries.md)
-- [Labs](labs/README.md)：aiteam 与 SkillOpt 等非稳定承诺能力
+- [Labs](labs/README.md)：当前仅保留 Goals 高级体验等非稳定承诺能力
 - [Archive](archive/README.md)：旧路线、审计、实现快照和 ZyStudio；仅供追溯
 - [图表源与生成方式](assets/diagrams/README.md) · [脱敏截图说明](assets/screenshots/README.md)
 

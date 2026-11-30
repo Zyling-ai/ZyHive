@@ -57,7 +57,7 @@ DIAGRAMS = {
         "工具治理决策链",
         "全局策略与成员策略取交集；deny 优先，ask 必须经过人工审批",
         [
-            ("注册", ["内置工具", "动态工具", "ACP / Skills"]),
+            ("注册", ["内置工具", "动态工具", "MCP / Skills"]),
             ("策略", ["Global Policy", "Agent Policy", "Profile / allow / deny"]),
             ("审批", ["ask 命中", "一次性 SSE ticket", "允许 / 拒绝 / 超时"]),
             ("执行", ["参数与路径校验", "执行工具", "结果与审计"]),
@@ -101,16 +101,6 @@ DIAGRAMS = {
             ("任务管理器", ["持久任务记录", "独立 Session", "取消控制"]),
             ("执行成员", ["Runner", "进度 report", "产物"]),
             ("回传", ["DispatchPanel", "任务通知", "主会话续接"]),
-        ],
-    ),
-    "skillopt-loop": (
-        "SkillOpt 有界演进闭环",
-        "预测与真实结果形成证据；提案经过审核和 Shadow 比较后才能替换技能版本",
-        [
-            ("证据", ["predict 预测", "oracle 真实结果", "hit / miss 台账"]),
-            ("归因", ["样本阈值", "Critic 分析 miss", "标签与教训"]),
-            ("提案", ["Evolver 有界改写", "pending proposal", "人工接受 / 拒绝"]),
-            ("验证", ["Shadow 对照", "晋升或回滚", "版本历史"]),
         ],
     ),
     "channel-flow": (

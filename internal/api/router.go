@@ -25,6 +25,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/logging"
 	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/project"
+	"github.com/Zyling-ai/zyhive/pkg/run"
 	"github.com/Zyling-ai/zyhive/pkg/session"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
 	"github.com/Zyling-ai/zyhive/pkg/usage"
@@ -117,12 +118,14 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 	agents.DELETE("/:id/channels/:chId/allowed/:userId", agChH.RemoveAllowed)
 
 	var mcpMgr *mcp.Manager
+	var runStore *run.Store
 	if pool != nil {
 		mcpMgr = pool.MCPManager()
+		runStore = pool.RunStore()
 	}
 
 	// Chat (streaming SSE) — background worker architecture
-	chatH := &chatHandler{cfg: cfg, manager: mgr, projectMgr: projectMgr, subagentMgr: subagentMgr, workerPool: workerPool, usageStore: usageStore, budgetStore: budgetStore, mcpMgr: mcpMgr}
+	chatH := &chatHandler{cfg: cfg, manager: mgr, projectMgr: projectMgr, subagentMgr: subagentMgr, workerPool: workerPool, usageStore: usageStore, budgetStore: budgetStore, mcpMgr: mcpMgr, runStore: runStore}
 	agents.POST("/:id/chat", chatH.Chat)                // enqueue + stream
 	agents.GET("/:id/chat/stream", chatH.StreamSession) // reconnect: subscribe to broadcaster
 	agents.GET("/:id/chat/status", chatH.SessionStatus) // poll status
@@ -445,6 +448,16 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 	v1.GET("/usage/summary", usageH.Summary)
 	v1.GET("/usage/timeline", usageH.Timeline)
 	v1.GET("/usage/records", usageH.Records)
+
+	// Durable Runs & OTel Trace timeline (Phase 4)
+	runH := &runsHandler{store: runStore, agentMgr: mgr, subagentMgr: subagentMgr}
+	runsGroup := v1.Group("/runs")
+	{
+		runsGroup.GET("", runH.List)
+		runsGroup.GET("/:id", runH.Get)
+		runsGroup.GET("/:id/trace", runH.Trace)
+		runsGroup.POST("/:id/retry", runH.Retry)
+	}
 
 	// Logs
 	v1.GET("/logs", logsHandler)

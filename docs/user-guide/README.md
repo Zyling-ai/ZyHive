@@ -20,7 +20,7 @@
 - [成员与对话](agents-and-chat.md)：成员身份、会话、流式输出、委派与常见错误。
 - [工作区、记忆与通讯录](workspace-memory-network.md)：文件、四层记忆、联系人、群档案和关系图。
 - [模型、工具与审批](models-tools-approvals.md)：Provider、模型能力、工具策略和人工审批。
-- [技能与 SkillOpt](skills-and-skillopt.md)：Stable 静态技能与 Labs 自进化闭环。
+- [开放 Agent Skills（SKILL.md）](skills-and-skillopt.md)：开放技能规范、渐进披露索引与跨成员技能库。
 - [规划、定时、项目与后台任务](goals-cron-projects-tasks.md)：目标、Cron、共享文件和子成员任务。
 - [消息渠道](channels.md)：成员级 Telegram、飞书和 Web；全局渠道页的兼容边界。
 - [用量、工具审计与系统日志](usage-audit-logs.md)：三类记录的含义、位置和保留边界。
@@ -30,17 +30,13 @@
 
 ### Stable 核心
 
-成员、管理端聊天与会话、工作区、分层记忆、通讯录/群档案、关系图、Provider/模型、工具权限与审批、静态技能、Cron、共享项目、后台任务、Telegram/飞书/Web 渠道、用量、工具审计、日志、设置和在线升级属于当前稳定核心。它们仍受单机 Beta 边界约束：没有多租户、RBAC、SSO、多实例一致性或高可用承诺。
+五大收敛工作台（工作台/团队/自动化/知识/设置）、成员与团队模板、管理端聊天与会话、现代化多模型引擎（Anthropic Prompt Caching / OpenAI Responses / Gemini 等）、持久化 SQLite Run 与 OTel 瀑布图追踪、双向 MCP 互操作、开放 Agent Skills（`SKILL.md`）、工作区、分层记忆、通讯录/群档案、关系图、工具权限与审批、Cron、共享项目、后台任务、Telegram/飞书/隔离公开 Web 渠道、用量、工具审计、日志、设置和在线升级属于当前稳定核心。它们仍受单机 Beta 边界约束：没有多租户、RBAC、SSO、多实例一致性或高可用承诺。
 
 ### Labs
 
-- SkillOpt 自动进化。
-- ACP 外部编程代理。
 - Goals 高级甘特规划与模型助手。
-- AITeam 钱包、汇率、预算护栏、评分、工资和收益。
-- 自动修改 `SOUL.md`、自动安装技能等自修改能力。
 
-当前代码尚未完全做到 Labs 的物理隔离：部分前后端路由会始终注册，再由管理器是否存在或环境开关决定是否可用。因此“侧栏没显示”不等于模块没有编译或没有路由；Labs 关闭时出现 `404`、空页面或“加载失败”通常是能力未启用，不应按 Stable 故障处理。实验数据可能迁移、重置或停止兼容。
+> 注：历史实验模块 `aiteam`、`SkillOpt`、`ACP` 已从代码与路由中移除。
 
 ## API、状态码与安全边界
 
