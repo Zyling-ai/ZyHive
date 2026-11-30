@@ -184,13 +184,116 @@ func buildAnthropicRequest(req *ChatRequest) ([]byte, error) {
 		"stream":     true,
 		"messages":   messages,
 	}
-	if req.System != "" {
-		payload["system"] = req.System
+
+	enableCache := !strings.EqualFold(strings.TrimSpace(req.CacheRetention), "none")
+	cacheControl := func() map[string]any {
+		cc := map[string]any{"type": "ephemeral"}
+		if strings.EqualFold(strings.TrimSpace(req.CacheRetention), "long") {
+			cc["ttl"] = "1h"
+		}
+		return cc
 	}
+
+	// Structured system prompt with explicit prompt caching breakpoint on the stable prefix.
+	var sysBlocks []map[string]any
+	if req.SystemStable != "" || req.SystemDynamic != "" {
+		if strings.TrimSpace(req.SystemStable) != "" {
+			blk := map[string]any{"type": "text", "text": req.SystemStable}
+			if enableCache {
+				blk["cache_control"] = cacheControl()
+			}
+			sysBlocks = append(sysBlocks, blk)
+		}
+		if strings.TrimSpace(req.SystemDynamic) != "" {
+			sysBlocks = append(sysBlocks, map[string]any{"type": "text", "text": req.SystemDynamic})
+		}
+	} else if strings.TrimSpace(req.System) != "" {
+		blk := map[string]any{"type": "text", "text": req.System}
+		if enableCache {
+			blk["cache_control"] = cacheControl()
+		}
+		sysBlocks = append(sysBlocks, blk)
+	}
+	if len(sysBlocks) > 0 {
+		payload["system"] = sysBlocks
+	}
+
+	// Mark the last tool definition with cache_control so tool schemas are cached across turns.
 	if len(req.Tools) > 0 {
-		payload["tools"] = req.Tools
+		if enableCache {
+			toolsPayload := make([]map[string]any, len(req.Tools))
+			for i, t := range req.Tools {
+				entry := map[string]any{
+					"name":         t.Name,
+					"description":  t.Description,
+					"input_schema": t.InputSchema,
+				}
+				if i == len(req.Tools)-1 {
+					entry["cache_control"] = cacheControl()
+				}
+				toolsPayload[i] = entry
+			}
+			payload["tools"] = toolsPayload
+		} else {
+			payload["tools"] = req.Tools
+		}
 	}
+
+	// Mark the final content block of the last user message for multi-turn KV cache hits.
+	if enableCache && len(messages) >= 2 {
+		for i := len(messages) - 1; i >= 0; i-- {
+			if messages[i].Role == "user" {
+				messages[i].Content = attachCacheControlToLastBlock(messages[i].Content, cacheControl())
+				break
+			}
+		}
+	}
+
+	// Extended thinking support when requested via ThinkingBudget or ReasoningEffort.
+	if budget := anthropicThinkingBudget(req); budget > 0 {
+		if maxTokens <= budget {
+			maxTokens = budget + 4096
+			payload["max_tokens"] = maxTokens
+		}
+		payload["thinking"] = map[string]any{
+			"type":          "enabled",
+			"budget_tokens": budget,
+		}
+	}
+
 	return json.Marshal(payload)
+}
+
+func anthropicThinkingBudget(req *ChatRequest) int {
+	if req.ThinkingBudget > 0 {
+		if req.ThinkingBudget < 1024 {
+			return 1024
+		}
+		return req.ThinkingBudget
+	}
+	switch strings.ToLower(strings.TrimSpace(req.ReasoningEffort)) {
+	case "low":
+		return 2048
+	case "medium":
+		return 6144
+	case "high":
+		return 16384
+	default:
+		return 0
+	}
+}
+
+func attachCacheControlToLastBlock(raw json.RawMessage, cc map[string]any) json.RawMessage {
+	var blocks []map[string]any
+	if err := json.Unmarshal(raw, &blocks); err != nil || len(blocks) == 0 {
+		return raw
+	}
+	blocks[len(blocks)-1]["cache_control"] = cc
+	out, err := json.Marshal(blocks)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // normaliseAnthropicModel strips the "anthropic/" provider prefix.
@@ -240,10 +343,12 @@ func parseAnthropicSSE(ctx context.Context, body io.Reader, events chan<- Stream
 			Index int             `json:"index"`
 			Delta json.RawMessage `json:"delta"`
 			Usage json.RawMessage `json:"usage"`
-			// message_start → contains input token count
+			// message_start → contains input & prompt cache token counts
 			Message struct {
 				Usage struct {
-					InputTokens int `json:"input_tokens"`
+					InputTokens              int `json:"input_tokens"`
+					CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+					CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 				} `json:"usage"`
 			} `json:"message"`
 			// content_block_start
@@ -264,9 +369,17 @@ func parseAnthropicSSE(ctx context.Context, body io.Reader, events chan<- Stream
 
 		switch event.Type {
 		case "message_start":
-			// Emit input token count from message_start
-			if in := event.Message.Usage.InputTokens; in > 0 {
-				events <- StreamEvent{Type: EventUsage, Usage: &Usage{InputTokens: in}}
+			// Emit input + prompt cache token counts from message_start
+			u := event.Message.Usage
+			if u.InputTokens > 0 || u.CacheReadInputTokens > 0 || u.CacheCreationInputTokens > 0 {
+				events <- StreamEvent{
+					Type: EventUsage,
+					Usage: &Usage{
+						InputTokens:      u.InputTokens,
+						CacheReadTokens:  u.CacheReadInputTokens,
+						CacheWriteTokens: u.CacheCreationInputTokens,
+					},
+				}
 			}
 
 		case "content_block_start":
