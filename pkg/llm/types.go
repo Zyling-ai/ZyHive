@@ -1,5 +1,5 @@
-// Package llm provides LLM client abstractions.
-// Reference: pi-ai/dist/providers/anthropic.js, openai-responses.js
+// Package llm provides provider-agnostic LLM streaming clients, capability
+// metadata, prompt caching, reasoning/thinking support, and retry/throttling.
 package llm
 
 import (
@@ -18,10 +18,40 @@ type ChatRequest struct {
 	Tools     []ToolDef     `json:"tools,omitempty"`
 	MaxTokens int           `json:"max_tokens,omitempty"`
 	APIKey    string        `json:"-"`
-	// Anthropic-specific options
-	CacheRetention string `json:"-"` // "none" | "short" | "long"
-	// Extra beta headers
+
+	// Structured system prompt split for optimal prefix/prompt caching.
+	// Providers with explicit cache breakpoints (e.g. Anthropic) place a cache
+	// boundary at the end of SystemStable and leave SystemDynamic uncached.
+	// Providers without explicit breakpoints concatenate SystemStable + SystemDynamic.
+	SystemStable  string `json:"-"`
+	SystemDynamic string `json:"-"`
+
+	// Prompt caching retention hint: "" (default "short") | "none" | "short" | "long"
+	CacheRetention string `json:"-"`
+
+	// Reasoning / extended thinking controls (provider-normalized):
+	// "" (provider default) | "none" | "low" | "medium" | "high"
+	ReasoningEffort string `json:"-"`
+	// Optional explicit thinking token budget (used by Anthropic / Gemini).
+	ThinkingBudget int `json:"-"`
+
+	// Extra beta headers (Anthropic)
 	BetaHeaders []string `json:"-"`
+}
+
+// EffectiveSystem returns the complete system prompt string by combining
+// SystemStable and SystemDynamic when present, falling back to System.
+func (r *ChatRequest) EffectiveSystem() string {
+	if r.SystemStable != "" || r.SystemDynamic != "" {
+		if r.SystemStable == "" {
+			return r.SystemDynamic
+		}
+		if r.SystemDynamic == "" {
+			return r.SystemStable
+		}
+		return r.SystemStable + "\n\n" + r.SystemDynamic
+	}
+	return r.System
 }
 
 // ChatMessage is one turn in the conversation history.
@@ -31,7 +61,6 @@ type ChatMessage struct {
 }
 
 // ToolDef describes a tool the model can invoke.
-// Reference: anthropic.js claudeCodeTools section
 type ToolDef struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
@@ -71,12 +100,12 @@ const (
 // StreamEvent is one item emitted by the streaming LLM response.
 type StreamEvent struct {
 	Type StreamEventType `json:"type"`
-	// text_delta
+	// text_delta / thinking_delta
 	Text string `json:"text,omitempty"`
 	// tool_call (complete) / tool_delta (partial input JSON)
 	ToolCall  *ToolCall `json:"tool_call,omitempty"`
 	ToolDelta string    `json:"tool_delta,omitempty"`
-	// usage (emitted at message_stop)
+	// usage
 	Usage *Usage `json:"usage,omitempty"`
 	// stop
 	StopReason string `json:"stop_reason,omitempty"`
@@ -88,8 +117,9 @@ type StreamEvent struct {
 type Usage struct {
 	InputTokens      int `json:"input_tokens"`
 	OutputTokens     int `json:"output_tokens"`
-	CacheReadTokens  int `json:"cache_read_tokens"`
-	CacheWriteTokens int `json:"cache_write_tokens"`
+	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
 }
 
 // ---- Client interface -----------------------------------------------------
@@ -101,14 +131,18 @@ type Client interface {
 	Stream(ctx context.Context, req *ChatRequest) (<-chan StreamEvent, error)
 }
 
-// NewClient 根据 provider 返回对应的专用客户端。
-// baseURL 为空时使用各 provider 默认地址。
+// NewClient returns the dedicated streaming client for the named provider.
+// Empty baseURL uses each provider's official default endpoint.
 func NewClient(provider, baseURL string) Client {
-	switch strings.ToLower(provider) {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "anthropic":
 		return NewAnthropicClient(baseURL)
 	case "openai":
 		return NewOpenAIClient(baseURL)
+	case "openai-responses":
+		return NewOpenAIResponsesClient(baseURL)
+	case "gemini", "google":
+		return NewGeminiClient(baseURL)
 	case "deepseek":
 		return NewDeepSeekClient(baseURL)
 	case "moonshot", "kimi":
@@ -124,7 +158,6 @@ func NewClient(provider, baseURL string) Client {
 	case "ollama":
 		return NewOllamaClient(baseURL)
 	default:
-		// 自定义或未知 provider → 通用 OpenAI-compatible 客户端
 		return NewCustomClient(baseURL)
 	}
 }

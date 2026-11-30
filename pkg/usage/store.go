@@ -15,15 +15,17 @@ import (
 
 // Record captures one LLM API call.
 type Record struct {
-	ID           string  `json:"id"`
-	AgentID      string  `json:"agent_id"`
-	SessionID    string  `json:"session_id,omitempty"` // 26.4.23v3+; empty for legacy rows
-	Provider     string  `json:"provider"`
-	Model        string  `json:"model"`
-	InputTokens  int     `json:"input_tokens"`
-	OutputTokens int     `json:"output_tokens"`
-	Cost         float64 `json:"cost"`   // USD, estimated
-	CreatedAt    int64   `json:"created_at"` // Unix seconds
+	ID               string  `json:"id"`
+	AgentID          string  `json:"agent_id"`
+	SessionID        string  `json:"session_id,omitempty"` // 26.4.23v3+; empty for legacy rows
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	InputTokens      int     `json:"input_tokens"`
+	OutputTokens     int     `json:"output_tokens"`
+	CacheReadTokens  int     `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int     `json:"cache_write_tokens,omitempty"`
+	Cost             float64 `json:"cost"`       // USD, estimated
+	CreatedAt        int64   `json:"created_at"` // Unix seconds
 }
 
 // Store writes and reads usage JSONL files under dir/.usage/YYYY-MM.jsonl

@@ -107,7 +107,9 @@ func pingProvider(ctx context.Context, provider, apiKey, baseURL string) (bool, 
 	switch strings.ToLower(provider) {
 	case "anthropic":
 		return pingAnthropic(ctx, apiKey, baseURL)
-	case "openai", "deepseek", "moonshot", "kimi", "zhipu", "qwen", "openrouter", "minimax", "custom", "ollama":
+	case "gemini", "google":
+		return pingGemini(ctx, apiKey, baseURL)
+	case "openai", "openai-responses", "deepseek", "moonshot", "kimi", "zhipu", "glm", "qwen", "dashscope", "openrouter", "minimax", "custom", "ollama":
 		// OpenAI-compatible: /v1/chat/completions with max_tokens=1
 		return pingOpenAICompat(ctx, provider, apiKey, baseURL, defaultModelForProvider(provider))
 	}
@@ -116,24 +118,54 @@ func pingProvider(ctx context.Context, provider, apiKey, baseURL string) (bool, 
 
 func defaultModelForProvider(provider string) string {
 	switch strings.ToLower(provider) {
-	case "openai":
-		return "gpt-4o-mini"
+	case "openai", "openai-responses":
+		return "gpt-4.1-mini"
+	case "gemini", "google":
+		return "gemini-2.5-flash"
 	case "deepseek":
 		return "deepseek-chat"
 	case "moonshot", "kimi":
-		return "moonshot-v1-8k"
-	case "zhipu":
-		return "glm-4-flash"
-	case "qwen":
-		return "qwen-turbo"
+		return "kimi-k2-0905-preview"
+	case "zhipu", "glm":
+		return "glm-4.5-flash"
+	case "qwen", "dashscope":
+		return "qwen-plus"
 	case "openrouter":
-		return "openai/gpt-4o-mini"
+		return "openai/gpt-4.1-mini"
 	case "minimax":
-		return "abab6.5s-chat"
+		return "MiniMax-M1"
 	case "ollama":
 		return "llama3.2"
 	}
 	return ""
+}
+
+func pingGemini(ctx context.Context, apiKey, baseURL string) (bool, int, string) {
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = geminiDefaultBase
+	}
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if !strings.HasSuffix(baseURL, "/v1beta") && !strings.HasSuffix(baseURL, "/v1") {
+		baseURL += "/v1beta"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models?pageSize=1", nil)
+	if err != nil {
+		return false, 0, err.Error()
+	}
+	req.Header.Set("x-goog-api-key", apiKey)
+	client, clientErr := NewProviderHTTPClient("gemini", baseURL, 8*time.Second)
+	if clientErr != nil {
+		return false, 0, clientErr.Error()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, 0, err.Error()
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return true, 200, ""
+	}
+	return false, resp.StatusCode, fmt.Sprintf("HTTP %d", resp.StatusCode)
 }
 
 func pingAnthropic(ctx context.Context, apiKey, baseURL string) (bool, int, string) {

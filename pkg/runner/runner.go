@@ -91,6 +91,11 @@ type Config struct {
 	// and private memory, owner profile, network, env vars, and host metadata
 	// are excluded.
 	PublicMode bool
+
+	// ReasoningEffort overrides the default reasoning/thinking intensity for
+	// models that support it ("" | "none" | "low" | "medium" | "high").
+	// When empty, inferred from user hashtag chips (#深思考 -> high, #简答/#急 -> low).
+	ReasoningEffort string
 }
 
 // budgetExceededError is the typed error surfaced when BudgetCheck blocks
@@ -204,8 +209,10 @@ type RunEvent struct {
 	SessionID     string
 	TokenEstimate int
 	// Usage event extras
-	InputTokens  int
-	OutputTokens int
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
 	// Compaction event extras (P0.6)
 	CompactionTokensBefore int `json:",omitempty"`
 	CompactionTokensAfter  int `json:",omitempty"`
@@ -547,34 +554,35 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		_ = r.cfg.Session.AppendMessage(r.cfg.SessionID, "user", userContent)
 	}
 
-	// 2. Build system prompt once (identity files + env + runtime metadata).
-	//    Prompt is static for the lifetime of this run — no need to re-read files per iteration.
-	var systemPrompt string
+	// 2. Build system prompt once, split into Stable Prefix (cacheable across
+	//    turns) + Dynamic Suffix (volatile per-turn metadata).
+	var systemStable, systemDynamic string
 	if r.cfg.PublicMode {
-		systemPrompt, _ = BuildPublicSystemPrompt(r.cfg.WorkspaceDir)
+		systemStable, _ = BuildPublicSystemPrompt(r.cfg.WorkspaceDir)
 		if r.cfg.ExtraContext != "" {
-			systemPrompt = systemPrompt + "\n\n---\n" + r.cfg.ExtraContext
+			systemDynamic = r.cfg.ExtraContext
 		}
 	} else {
-		systemPrompt, _ = BuildSystemPrompt(r.cfg.WorkspaceDir)
-		// 能力上下文（工具体检 + 愿望清单）— 让 AI 感知真实能力边界
-		if r.cfg.CapabilitiesContext != "" {
-			systemPrompt = systemPrompt + "\n\n" + r.cfg.CapabilitiesContext
+		var dynParts []string
+		var dynBase string
+		systemStable, dynBase, _ = BuildSystemPromptSections(r.cfg.WorkspaceDir)
+		if dynBase != "" {
+			dynParts = append(dynParts, dynBase)
 		}
-		// 当前会话 meta（标题等）— 让 AI 能判断是否需要 session_rename
+		if r.cfg.CapabilitiesContext != "" {
+			dynParts = append(dynParts, r.cfg.CapabilitiesContext)
+		}
 		if r.cfg.CurrentSessionContext != "" {
-			systemPrompt = systemPrompt + "\n\n" + r.cfg.CurrentSessionContext
+			dynParts = append(dynParts, r.cfg.CurrentSessionContext)
 		}
 		if r.cfg.ProjectContext != "" {
-			systemPrompt = systemPrompt + "\n\n" + r.cfg.ProjectContext
+			dynParts = append(dynParts, r.cfg.ProjectContext)
 		}
 		if r.cfg.ExtraContext != "" {
-			systemPrompt = systemPrompt + "\n\n---\n" + r.cfg.ExtraContext
+			dynParts = append(dynParts, "---\n"+r.cfg.ExtraContext)
 		}
-		// P1-02: Soft warning when the agent is past the budget warn threshold.
-		// Injected as the LAST block so it sits closer to the model attention.
 		if budgetWarn != "" {
-			systemPrompt = systemPrompt + "\n\n" + budgetWarn
+			dynParts = append(dynParts, budgetWarn)
 		}
 		if len(r.cfg.AgentEnv) > 0 {
 			keys := make([]string, 0, len(r.cfg.AgentEnv))
@@ -582,11 +590,10 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 				keys = append(keys, k)
 			}
 			sort.Strings(keys)
-			systemPrompt = systemPrompt + "\n\n## 可用环境变量\n" +
-				"以下环境变量已配置，exec 工具运行时自动可用（无需手动导出）：\n" +
-				"- " + strings.Join(keys, "\n- ") + "\n"
+			dynParts = append(dynParts, "## 可用环境变量\n"+
+				"以下环境变量已配置，exec 工具运行时自动可用（无需手动导出）：\n"+
+				"- "+strings.Join(keys, "\n- "))
 		}
-		// Runtime 紧凑行：给 Agent 完整的运行时自我感知，Token 极少。
 		toolsFlag := "on"
 		if !r.cfg.SupportsTools {
 			toolsFlag = "off(model not supported)"
@@ -602,15 +609,26 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		if r.cfg.ParentSessionID != "" {
 			runtimeParts = append(runtimeParts, "subagent=true")
 		}
-		systemPrompt = systemPrompt + "\n\nRuntime: " + strings.Join(runtimeParts, " | ")
+		dynParts = append(dynParts, "Runtime: "+strings.Join(runtimeParts, " | "))
 		if r.cfg.ParentSessionID != "" {
-			systemPrompt += "\n\n## 任务汇报\n你正在作为子成员执行上级委派的任务。请在完成重要步骤时调用 report_to_parent 工具汇报进展（20-100字，附上进度百分比）。任务全部完成时 status=done, progress=100。"
+			dynParts = append(dynParts, "## 任务汇报\n你正在作为子成员执行上级委派的任务。请在完成重要步骤时调用 report_to_parent 工具汇报进展（20-100字，附上进度百分比）。任务全部完成时 status=done, progress=100。")
+		}
+		systemDynamic = strings.Join(dynParts, "\n\n")
+	}
+	systemPrompt := systemStable
+	if systemDynamic != "" {
+		if systemPrompt != "" {
+			systemPrompt += "\n\n" + systemDynamic
+		} else {
+			systemPrompt = systemDynamic
 		}
 	}
 
+	reasoningEffort := inferReasoningEffort(r.cfg.ReasoningEffort, userMsg)
+
 	// 3. Agentic loop — call LLM, handle tools, repeat
 	const maxIter = 30
-	var totalInputToks, totalOutputToks int
+	var totalInputToks, totalOutputToks, totalCacheReadToks, totalCacheWriteToks int
 	planningContinuations := 0 // track how many auto-continuations we've injected
 	for i := 0; i < maxIter; i++ {
 		// Sanitize history before each API call to catch any orphaned tool_use/tool_result
@@ -622,11 +640,15 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 			toolDefs = r.cfg.Tools.Definitions()
 		}
 		req := &llm.ChatRequest{
-			Model:    r.cfg.Model,
-			APIKey:   r.cfg.APIKey,
-			System:   systemPrompt,
-			Messages: r.history,
-			Tools:    toolDefs,
+			Model:           r.cfg.Model,
+			APIKey:          r.cfg.APIKey,
+			System:          systemPrompt,
+			SystemStable:    systemStable,
+			SystemDynamic:   systemDynamic,
+			CacheRetention:  "short",
+			ReasoningEffort: reasoningEffort,
+			Messages:        r.history,
+			Tools:           toolDefs,
 		}
 
 		events, err := r.cfg.LLM.Stream(ctx, req)
@@ -635,11 +657,13 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		}
 
 		var (
-			assistantText  string
-			toolCalls      []llm.ToolCall
-			stopReason     string
-			turnInputToks  int
-			turnOutputToks int
+			assistantText       string
+			toolCalls           []llm.ToolCall
+			stopReason          string
+			turnInputToks       int
+			turnOutputToks      int
+			turnCacheReadToks   int
+			turnCacheWriteToks  int
 		)
 
 		for ev := range events {
@@ -658,12 +682,15 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 				if ev.Usage != nil {
 					turnInputToks += ev.Usage.InputTokens
 					turnOutputToks += ev.Usage.OutputTokens
-					// Forward accumulated usage to the SSE stream so the UI can show token counts
-					if turnInputToks > 0 || turnOutputToks > 0 {
+					turnCacheReadToks += ev.Usage.CacheReadTokens
+					turnCacheWriteToks += ev.Usage.CacheWriteTokens
+					if turnInputToks > 0 || turnOutputToks > 0 || turnCacheReadToks > 0 {
 						out <- RunEvent{
-							Type:         "usage",
-							InputTokens:  turnInputToks,
-							OutputTokens: turnOutputToks,
+							Type:             "usage",
+							InputTokens:      turnInputToks,
+							OutputTokens:     turnOutputToks,
+							CacheReadTokens:  turnCacheReadToks,
+							CacheWriteTokens: turnCacheWriteToks,
 						}
 					}
 				}
@@ -676,8 +703,10 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		// Accumulate total tokens and record usage after each LLM turn
 		totalInputToks += turnInputToks
 		totalOutputToks += turnOutputToks
-		if r.cfg.UsageRecorder != nil && (turnInputToks+turnOutputToks) > 0 {
-			r.cfg.UsageRecorder(turnInputToks, turnOutputToks, r.cfg.Provider, r.cfg.Model, r.cfg.AgentID, r.cfg.SessionID)
+		totalCacheReadToks += turnCacheReadToks
+		totalCacheWriteToks += turnCacheWriteToks
+		if r.cfg.UsageRecorder != nil && (turnInputToks+turnOutputToks+turnCacheReadToks) > 0 {
+			r.cfg.UsageRecorder(turnInputToks+turnCacheReadToks, turnOutputToks, r.cfg.Provider, r.cfg.Model, r.cfg.AgentID, r.cfg.SessionID)
 		}
 
 		// 3. Append assistant turn to history
@@ -754,11 +783,13 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 				tokenEstimate = r.cfg.Session.EstimateTokens(r.cfg.SessionID)
 			}
 			out <- RunEvent{
-				Type:          "done",
-				SessionID:     r.cfg.SessionID,
-				TokenEstimate: tokenEstimate,
-				InputTokens:   totalInputToks,
-				OutputTokens:  totalOutputToks,
+				Type:             "done",
+				SessionID:        r.cfg.SessionID,
+				TokenEstimate:    tokenEstimate,
+				InputTokens:      totalInputToks,
+				OutputTokens:     totalOutputToks,
+				CacheReadTokens:  totalCacheReadToks,
+				CacheWriteTokens: totalCacheWriteToks,
 			}
 			// P0.6: Compaction trigger moved to the START of the next turn
 			// (see maybeCompactSync at top of run()). This gives us clean
@@ -964,12 +995,29 @@ func buildAssistantContent(text string, toolCalls []llm.ToolCall) json.RawMessag
 // If compaction fails, the error is logged and the turn continues with the
 // uncompacted history — we don't want a compaction blip to break the user's
 // actual request.
+func inferReasoningEffort(explicit, userMsg string) string {
+	if s := strings.TrimSpace(explicit); s != "" {
+		return s
+	}
+	if strings.Contains(userMsg, "#深思考") {
+		return "high"
+	}
+	if strings.Contains(userMsg, "#简答") || strings.Contains(userMsg, "#急") {
+		return "low"
+	}
+	return ""
+}
+
 func (r *Runner) maybeCompactSync(ctx context.Context, out chan<- RunEvent) {
 	if r.cfg.Session == nil || r.cfg.SessionID == "" {
 		return
 	}
 	tokensBefore := r.cfg.Session.EstimateTokens(r.cfg.SessionID)
-	if tokensBefore < session.CompactionThreshold {
+	threshold := llm.LookupModel(r.cfg.Model).CompactionThreshold()
+	if threshold <= 0 {
+		threshold = session.CompactionThreshold
+	}
+	if tokensBefore < threshold {
 		return
 	}
 

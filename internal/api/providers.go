@@ -275,6 +275,8 @@ func (h *providerHandler) Test(c *gin.Context) {
 	switch p.Provider {
 	case "anthropic":
 		ok, msg2 = testAnthropicKey(apiKey, baseURL)
+	case "gemini", "google":
+		ok, msg2 = testGeminiKey(apiKey, baseURL)
 	case "minimax":
 		// MiniMax 不支持 GET /v1/models，改用 chat completion 轻量探测
 		ok, msg2 = testMiniMaxKey(apiKey, baseURL)
@@ -323,14 +325,17 @@ var (
 
 func providerDisplayName(provider string) string {
 	names := map[string]string{
-		"anthropic":  "Anthropic",
-		"openai":     "OpenAI",
-		"deepseek":   "DeepSeek",
-		"openrouter": "OpenRouter",
-		"zhipu":      "智谱 AI",
-		"kimi":       "月之暗面 (Kimi)",
-		"minimax":    "MiniMax",
-		"qwen":       "阿里通义千问",
+		"anthropic":        "Anthropic",
+		"openai":           "OpenAI",
+		"openai-responses": "OpenAI Responses",
+		"gemini":           "Google Gemini",
+		"google":           "Google Gemini",
+		"deepseek":         "DeepSeek",
+		"openrouter":       "OpenRouter",
+		"zhipu":            "智谱 AI",
+		"kimi":             "月之暗面 (Kimi)",
+		"minimax":          "MiniMax",
+		"qwen":             "阿里通义千问",
 		"ollama":     "Ollama（本机）",
 		"custom":     "自定义",
 	}

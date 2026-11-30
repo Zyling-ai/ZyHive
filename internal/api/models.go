@@ -21,10 +21,11 @@ type modelHandler struct {
 	configPath string
 }
 
-// ModelWithProviderStatus 附加 provider 健康状态, 供前端过滤/提示
+// ModelWithProviderStatus 附加 provider 健康状态与模型能力矩阵, 供前端过滤/提示
 type ModelWithProviderStatus struct {
 	config.ModelEntry
-	ProviderStatus string `json:"providerStatus,omitempty"` // "ok" | "error" | "untested"
+	ProviderStatus string                 `json:"providerStatus,omitempty"` // "ok" | "error" | "untested"
+	Capabilities   *llm.ModelCapabilities `json:"capabilities,omitempty"`
 }
 
 // List GET /api/models
@@ -56,7 +57,8 @@ func (h *modelHandler) List(c *gin.Context) {
 		if ps == "" {
 			ps = "untested"
 		}
-		result[i] = ModelWithProviderStatus{ModelEntry: m, ProviderStatus: ps}
+		caps := llm.LookupModel(m.ProviderModel())
+		result[i] = ModelWithProviderStatus{ModelEntry: m, ProviderStatus: ps, Capabilities: &caps}
 	}
 	c.JSON(http.StatusOK, result)
 }
@@ -283,7 +285,9 @@ func (h *modelHandler) Test(c *gin.Context) {
 	switch m.Provider {
 	case "anthropic":
 		valid, errMsg = testAnthropicKey(key, resolvedBase)
-	case "openai":
+	case "gemini", "google":
+		valid, errMsg = testGeminiKey(key, resolvedBase)
+	case "openai", "openai-responses":
 		if resolvedBase == "" {
 			valid, errMsg = testOpenAIKey(key)
 		} else {
@@ -338,6 +342,7 @@ func (h *modelHandler) EnvKeys(c *gin.Context) {
 	}{
 		{"anthropic", "ANTHROPIC_API_KEY", "https://api.anthropic.com"},
 		{"openai", "OPENAI_API_KEY", "https://api.openai.com"},
+		{"gemini", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta"},
 		{"deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com"},
 		{"openrouter", "OPENROUTER_API_KEY", "https://openrouter.ai/api"},
 	}
@@ -359,39 +364,47 @@ func (h *modelHandler) EnvKeys(c *gin.Context) {
 
 // envVarForProvider returns the env var name for a given provider.
 var envVarForProvider = map[string]string{
-	"anthropic":  "ANTHROPIC_API_KEY",
-	"openai":     "OPENAI_API_KEY",
-	"deepseek":   "DEEPSEEK_API_KEY",
-	"openrouter": "OPENROUTER_API_KEY",
+	"anthropic":        "ANTHROPIC_API_KEY",
+	"openai":           "OPENAI_API_KEY",
+	"openai-responses": "OPENAI_API_KEY",
+	"gemini":           "GEMINI_API_KEY",
+	"google":           "GEMINI_API_KEY",
+	"deepseek":         "DEEPSEEK_API_KEY",
+	"openrouter":       "OPENROUTER_API_KEY",
 }
 
-// providerHardcodedModels 为不支持 /v1/models 端点的 provider 提供兜底模型列表。
+// providerHardcodedModels 为不支持 /v1/models 端点的 provider 提供 2026 兜底模型列表。
 // 当 API 返回 404/405/501 时自动回退到此列表。
 var providerHardcodedModels = map[string][]string{
+	"gemini": {
+		"gemini-2.5-pro",
+		"gemini-2.5-flash",
+		"gemini-2.5-flash-lite",
+		"gemini-3-pro-preview",
+		"gemini-3-flash-preview",
+	},
 	"minimax": {
+		"MiniMax-M2",
+		"MiniMax-M1",
 		"MiniMax-Text-01",
-		"abab6.5s-chat",
-		"abab6.5-chat",
-		"abab5.5s-chat",
-		"abab5.5-chat",
 	},
 	"zhipu": {
-		"glm-4-plus",
-		"glm-4-air",
-		"glm-4-flash",
-		"glm-4",
-		"glm-3-turbo",
+		"glm-4.6",
+		"glm-4.5",
+		"glm-4.5-air",
+		"glm-4.5-flash",
 	},
 	"kimi": {
-		"moonshot-v1-8k",
-		"moonshot-v1-32k",
+		"kimi-k2-0905-preview",
+		"kimi-k2-thinking",
 		"moonshot-v1-128k",
 	},
 	"qwen": {
+		"qwen3-max",
+		"qwen3-plus",
+		"qwen3-coder-plus",
 		"qwen-max",
 		"qwen-plus",
-		"qwen-turbo",
-		"qwen-long",
 	},
 }
 
@@ -438,9 +451,15 @@ func (h *modelHandler) FetchModels(c *gin.Context) {
 		return
 	}
 
-	// baseURL may already include /v1 (e.g. https://api.deepseek.com/v1)
+	// baseURL may already include /v1 or /v1beta
 	var target string
-	if strings.HasSuffix(baseURL, "/v1") {
+	if provider == "gemini" || provider == "google" {
+		if strings.HasSuffix(baseURL, "/v1beta") || strings.HasSuffix(baseURL, "/v1") {
+			target = baseURL + "/models?pageSize=100"
+		} else {
+			target = baseURL + "/v1beta/models?pageSize=100"
+		}
+	} else if strings.HasSuffix(baseURL, "/v1") {
 		target = baseURL + "/models"
 	} else {
 		target = baseURL + "/v1/models"
@@ -460,6 +479,10 @@ func (h *modelHandler) FetchModels(c *gin.Context) {
 			req.Header.Set("Authorization", "Bearer "+apiKey)
 		}
 		req.Header.Set("anthropic-version", "2023-06-01")
+	case "gemini", "google":
+		if apiKey != "" {
+			req.Header.Set("x-goog-api-key", apiKey)
+		}
 	default:
 		// OpenAI-compatible: standard Bearer token only
 		if apiKey != "" {
@@ -523,6 +546,40 @@ func (h *modelHandler) FetchModels(c *gin.Context) {
 	type ModelInfo struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
+	}
+
+	// Native Gemini /v1beta/models returns {"models": [{"name": "models/gemini-...", "displayName": "...", "supportedGenerationMethods": [...]}]}
+	if provider == "gemini" || provider == "google" {
+		var gemRaw struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				DisplayName                string   `json:"displayName"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal(body, &gemRaw); err == nil && len(gemRaw.Models) > 0 {
+			models := make([]ModelInfo, 0, len(gemRaw.Models))
+			for _, m := range gemRaw.Models {
+				supportsGen := false
+				for _, method := range m.SupportedGenerationMethods {
+					if method == "generateContent" || method == "streamGenerateContent" {
+						supportsGen = true
+						break
+					}
+				}
+				if !supportsGen {
+					continue
+				}
+				id := strings.TrimPrefix(m.Name, "models/")
+				name := m.DisplayName
+				if name == "" {
+					name = id
+				}
+				models = append(models, ModelInfo{ID: id, Name: name})
+			}
+			c.JSON(http.StatusOK, gin.H{"models": models, "count": len(models)})
+			return
+		}
 	}
 
 	if err := json.Unmarshal(body, &raw); err != nil || len(raw.Data) == 0 {

@@ -366,8 +366,10 @@ func testMiniMaxKey(key, baseURL string) (bool, string) {
 // defaultBaseURLForProvider returns the default API base URL for a known provider.
 func defaultBaseURLForProvider(provider string) string {
 	switch strings.ToLower(provider) {
-	case "openai":
+	case "openai", "openai-responses":
 		return "https://api.openai.com/v1"
+	case "gemini", "google":
+		return "https://generativelanguage.googleapis.com/v1beta"
 	case "deepseek":
 		return "https://api.deepseek.com/v1"
 	case "moonshot", "kimi":
@@ -385,4 +387,32 @@ func defaultBaseURLForProvider(provider string) string {
 	default:
 		return ""
 	}
+}
+
+func testGeminiKey(apiKey, baseURL string) (bool, string) {
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = "https://generativelanguage.googleapis.com/v1beta"
+	}
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if !strings.HasSuffix(baseURL, "/v1beta") && !strings.HasSuffix(baseURL, "/v1") {
+		baseURL += "/v1beta"
+	}
+	req, err := http.NewRequest("GET", baseURL+"/models?pageSize=1", nil)
+	if err != nil {
+		return false, err.Error()
+	}
+	req.Header.Set("x-goog-api-key", apiKey)
+	client, clientErr := llm.NewProviderHTTPClient("gemini", baseURL, 15*time.Second)
+	if clientErr != nil {
+		return false, clientErr.Error()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, "连接失败: " + err.Error()
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return true, "连接成功"
+	}
+	return false, fmt.Sprintf("API 返回 HTTP %d", resp.StatusCode)
 }
