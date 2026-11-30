@@ -220,6 +220,7 @@ import { models as modelsApi, providers as providersApi, type ModelEntry, type P
 // ── Provider logo imports ─────────────────────────────────────────────────────
 import iconAnthropic  from '../assets/providers/anthropic.svg'
 import iconOpenAI     from '../assets/providers/openai.png'
+import iconGemini     from '../assets/providers/gemini.svg'
 import iconDeepSeek   from '../assets/providers/deepseek.png'
 import iconKimi       from '../assets/providers/kimi.png'
 import iconZhipu      from '../assets/providers/zhipu.png'
@@ -234,9 +235,13 @@ interface ProviderMeta {
 }
 const providerMetaList: ProviderMeta[] = [
   { key:'anthropic',  label:'Anthropic',   logo:iconAnthropic,  baseUrl:'https://api.anthropic.com',
-    apiKeyUrl:'https://console.anthropic.com/settings/keys',  apiKeyHint:'在 Anthropic Console 创建 API Key', keyFormat:'sk-ant-api03-...' },
+    apiKeyUrl:'https://console.anthropic.com/settings/keys',  apiKeyHint:'在 Anthropic Console 创建 API Key（支持 Prompt Caching 与扩展思考）', keyFormat:'sk-ant-api03-...' },
   { key:'openai',     label:'OpenAI',       logo:iconOpenAI,     baseUrl:'https://api.openai.com/v1',
-    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'在 OpenAI Platform 创建 API Key', keyFormat:'sk-proj-...' },
+    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'在 OpenAI Platform 创建 API Key（支持 GPT-5 / o3 / o4 / 4.1）', keyFormat:'sk-proj-...' },
+  { key:'openai-responses', label:'OpenAI Responses', logo:iconOpenAI, baseUrl:'https://api.openai.com/v1',
+    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'使用 OpenAI 新一代 /v1/responses 协议（原生推理摘要与缓存统计）', keyFormat:'sk-proj-...' },
+  { key:'gemini',     label:'Google Gemini', logo:iconGemini,    baseUrl:'https://generativelanguage.googleapis.com/v1beta',
+    apiKeyUrl:'https://aistudio.google.com/apikey',            apiKeyHint:'在 Google AI Studio 创建 API Key（原生支持 Gemini 2.5 / 3 思考与百万上下文）', keyFormat:'AIza...' },
   { key:'deepseek',   label:'DeepSeek',     logo:iconDeepSeek,   baseUrl:'https://api.deepseek.com/v1',
     apiKeyUrl:'https://platform.deepseek.com/api_keys',        apiKeyHint:'在 DeepSeek Platform 创建 API Key', keyFormat:'sk-...' },
   { key:'kimi',       label:'Kimi',         logo:iconKimi,       baseUrl:'https://api.moonshot.cn/v1',

@@ -75,22 +75,29 @@ func BuildPublicSystemPrompt(workspaceDir string) (string, error) {
 }
 
 // BuildSystemPrompt reads IDENTITY.md, SOUL.md, and memory/INDEX.md from the
-// workspace directory, and returns the full system prompt.
-// Only INDEX.md is injected (lightweight). Full memory tree is accessible via tools.
+// workspace directory, and returns the full concatenated system prompt.
 func BuildSystemPrompt(workspaceDir string) (string, error) {
+	stable, dynamic, err := BuildSystemPromptSections(workspaceDir)
+	if err != nil {
+		return "", err
+	}
+	if dynamic == "" {
+		return stable, nil
+	}
+	return stable + "\n\n" + dynamic, nil
+}
+
+// BuildSystemPromptSections compiles the system prompt into two layers:
+//   - stable: byte-identical across turns within the same workspace state,
+//     suitable for KV/prompt prefix caching (Anthropic cache_control, OpenAI
+//     and Gemini automatic prefix caching).
+//   - dynamic: session/date-scoped metadata placed AFTER the cache boundary so
+//     changing dates or volatile runtime hints never invalidate the cached prefix.
+func BuildSystemPromptSections(workspaceDir string) (stable string, dynamic string, err error) {
 	var sb strings.Builder
 
-	// ── 当下信息注入 ──────────────────────────────────────────────────────
-	// 让 AI 意识到"此刻的位置"，不再被训练截止日期锁在过去。
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		loc = time.UTC
-	}
-	now := time.Now().In(loc)
-	_, isoWeek := now.ISOWeek()
-	sb.WriteString(fmt.Sprintf("Current date and time: %s %s（第 %d 周 · 年度第 %d 天）\n",
-		now.Format("2006-01-02 15:04:05 MST"), weekdayZh[now.Weekday()], isoWeek, now.YearDay()))
-	sb.WriteString("Platform: 你运行在 ZyHive (https://zyling.ai) — 一个自托管的 AI 团队操作系统。\n")
+	// ── 稳定前缀（Static / Cacheable Prefix）──────────────────────────────
+	sb.WriteString("Platform: 你运行在 ZyHive (https://zyling.ai) — 一个自托管的本地优先 AI 团队运行台。\n")
 	sb.WriteString("⚠️ 今天的日期可能晚于你的训练截止日期。涉及时事、最新数据、实时信息时，请主动调用 web_search / web_fetch 工具获取最新内容，不要凭训练记忆猜测。\n")
 	sb.WriteString("💡 如果你希望拥有某项尚未具备的能力（如新工具 / API 接入），可以调用 wish_add 工具把愿望写入 WISHLIST.md，用户会看到并可能为你启用。\n")
 	sb.WriteString("🛠️ 系统操作 CLI：你可以通过 exec 运行 `zyhive` 来操作整个 ZyHive 系统（成员、对话、cron、目标、记忆、通讯录、项目、用量、审批等）。先用 `zyhive --help` 或 `zyhive <资源> --help` 自查命令；自动化场景优先加 `--json`，写入/删除操作需要 `--yes` 明确确认。\n")
@@ -102,37 +109,35 @@ func BuildSystemPrompt(workspaceDir string) (string, error) {
 	sb.WriteString("  · #急 → 先给最快可用的解决方案，后续细节能省则省\n\n")
 
 	// injectFile 是内部辅助：读取文件并以截断保护注入到系统提示词。
-	injectFile := func(path, label string) {
+	injectFile := func(target *strings.Builder, path, label string) {
 		content, err := readFileIfExists(path)
 		if err != nil || strings.TrimSpace(content) == "" {
 			return
 		}
 		content = truncateForPrompt(strings.TrimSpace(content), label)
-		sb.WriteString(fmt.Sprintf("--- %s ---\n%s\n\n", label, content))
+		target.WriteString(fmt.Sprintf("--- %s ---\n%s\n\n", label, content))
 	}
 
 	// Owner profile — 主人档案（给 AI 看的"你正在服务谁"）
-	// 位置：IDENTITY/SOUL 之前，让 AI 先知道"我服务的人"再看"我是谁"。
-	// 兼容上版：如 owner-profile.md 不存在但 user-profile.md 存在，也注入（迁移在 manager.go）。
-	injectFile(filepath.Join(workspaceDir, "memory", "core", "owner-profile.md"), "memory/core/owner-profile.md")
-	injectFile(filepath.Join(workspaceDir, "memory", "core", "user-profile.md"), "memory/core/user-profile.md")
+	injectFile(&sb, filepath.Join(workspaceDir, "memory", "core", "owner-profile.md"), "memory/core/owner-profile.md")
+	injectFile(&sb, filepath.Join(workspaceDir, "memory", "core", "user-profile.md"), "memory/core/user-profile.md")
 
 	// Read IDENTITY.md and SOUL.md
 	for _, filename := range []string{"IDENTITY.md", "SOUL.md"} {
-		injectFile(filepath.Join(workspaceDir, filename), filename)
+		injectFile(&sb, filepath.Join(workspaceDir, filename), filename)
 	}
 
 	// Read memory/INDEX.md (lightweight, always injected)
 	mt := memory.NewMemoryTree(workspaceDir)
-	indexContent, err := mt.GetIndex()
-	if err == nil && strings.TrimSpace(indexContent) != "" {
+	indexContent, _ := mt.GetIndex()
+	if strings.TrimSpace(indexContent) != "" {
 		content := truncateForPrompt(strings.TrimSpace(indexContent), "memory/INDEX.md")
 		sb.WriteString(fmt.Sprintf("--- memory/INDEX.md ---\n%s\n\n", content))
 	}
 
 	// Legacy: if MEMORY.md still exists and no INDEX.md, include it
 	if strings.TrimSpace(indexContent) == "" {
-		injectFile(filepath.Join(workspaceDir, "MEMORY.md"), "MEMORY.md")
+		injectFile(&sb, filepath.Join(workspaceDir, "MEMORY.md"), "MEMORY.md")
 	}
 
 	// Memory tree hint for the agent
@@ -141,33 +146,24 @@ func BuildSystemPrompt(workspaceDir string) (string, error) {
 	// Conversation history hint for the agent
 	sb.WriteString("[对话历史可查。使用 read 工具访问: conversations/INDEX.md 查看索引，conversations/{sessionId}__{channelId}.jsonl 查看完整对话]\n\n")
 
-	// ── Network (通讯录) — 渐进式披露：
-	// 层 1：network/INDEX.md（永远注入，轻量列表 + 提示）
-	// 层 2：当前会话对方的摘要 via runner.Config.ExtraContext（按来源决定）
-	// 层 3：完整档案 — AI 按需 read("network/contacts/<id>.md")
-	//
-	// 兼容老 agent（尚未触发迁移）：若 network/RELATIONS.md 不存在但根部
-	// RELATIONS.md 存在，继续注入根部版本。
+	// ── Network (通讯录) — 渐进式披露
 	networkIdxPath := filepath.Join(workspaceDir, "network", "INDEX.md")
 	networkRelPath := filepath.Join(workspaceDir, "network", "RELATIONS.md")
 	rootRelPath := filepath.Join(workspaceDir, "RELATIONS.md")
 
 	injectedNetworkIdx := false
 	if _, err := os.Stat(networkIdxPath); err == nil {
-		injectFile(networkIdxPath, "network/INDEX.md")
+		injectFile(&sb, networkIdxPath, "network/INDEX.md")
 		injectedNetworkIdx = true
 	}
-	// Relations table injection (prefer network/RELATIONS.md, fall back to root)
 	if _, err := os.Stat(networkRelPath); err == nil {
-		injectFile(networkRelPath, "network/RELATIONS.md")
+		injectFile(&sb, networkRelPath, "network/RELATIONS.md")
 	} else if _, err := os.Stat(rootRelPath); err == nil {
-		injectFile(rootRelPath, "RELATIONS.md")
+		injectFile(&sb, rootRelPath, "RELATIONS.md")
 	}
-	// Dispatch rule (only meaningful if relations exist)
 	if _, err := os.Stat(networkRelPath); err == nil {
 		sb.WriteString("📋 **派遣规则**：你只能用 `agent_spawn` 派遣 network/RELATIONS.md 中 toKind=agent 的成员。派遣不在关系列表里的用户 agent 会被系统拒绝。如果希望派遣新成员，请先用 `wish_add` 记录「需要和 X 建立关系」并提醒用户去通讯录图谱添加关系。（内置 agent type 如 general-purpose / explore / plan / verification / coordinator 不受此限制）\n\n")
 	} else if _, err := os.Stat(rootRelPath); err == nil {
-		// Legacy wording — pre-network layout.
 		sb.WriteString("📋 **派遣规则**：你只能用 `agent_spawn` 派遣上方 RELATIONS.md 中列出的成员。派遣不在关系列表里的用户 agent 会被系统拒绝。\n\n")
 	}
 	if injectedNetworkIdx {
@@ -175,18 +171,14 @@ func BuildSystemPrompt(workspaceDir string) (string, error) {
 	}
 
 	// Inject skills/INDEX.md (lightweight summary instead of full SKILL.md content)
-	injectFile(filepath.Join(workspaceDir, "skills", "INDEX.md"), "skills/INDEX.md")
-
-	// Inject conversations/INDEX.md if it exists
-	injectFile(filepath.Join(workspaceDir, "conversations", "INDEX.md"), "conversations/INDEX.md")
+	injectFile(&sb, filepath.Join(workspaceDir, "skills", "INDEX.md"), "skills/INDEX.md")
 
 	// Read AGENTS.md — if it exists, also read any files it references (one per line)
-	agentsContent, err := readFileIfExists(filepath.Join(workspaceDir, "AGENTS.md"))
-	if err == nil && agentsContent != "" {
+	agentsContent, _ := readFileIfExists(filepath.Join(workspaceDir, "AGENTS.md"))
+	if agentsContent != "" {
 		content := truncateForPrompt(strings.TrimSpace(agentsContent), "AGENTS.md")
 		sb.WriteString(fmt.Sprintf("--- AGENTS.md ---\n%s\n\n", content))
 
-		// Parse referenced files from AGENTS.md (lines that look like file paths)
 		scanner := bufio.NewScanner(strings.NewReader(agentsContent))
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -197,15 +189,31 @@ func BuildSystemPrompt(workspaceDir string) (string, error) {
 			if !filepath.IsAbs(refPath) {
 				refPath = filepath.Join(workspaceDir, refPath)
 			}
-			refContent, err := readFileIfExists(refPath)
-			if err == nil && strings.TrimSpace(refContent) != "" {
+			refContent, rerr := readFileIfExists(refPath)
+			if rerr == nil && strings.TrimSpace(refContent) != "" {
 				refContent = truncateForPrompt(strings.TrimSpace(refContent), line)
 				sb.WriteString(fmt.Sprintf("--- %s ---\n%s\n\n", line, refContent))
 			}
 		}
 	}
 
-	return sb.String(), nil
+	// ── 动态后缀（Uncached Dynamic Suffix）───────────────────────────────
+	// Date uses day granularity (YYYY-MM-DD) instead of ticking seconds so even
+	// providers using automatic prefix caching keep high cache hit rates.
+	var dyn strings.Builder
+	loc, locErr := time.LoadLocation("Asia/Shanghai")
+	if locErr != nil {
+		loc = time.UTC
+	}
+	now := time.Now().In(loc)
+	_, isoWeek := now.ISOWeek()
+	dyn.WriteString(fmt.Sprintf("Current date: %s %s（第 %d 周 · 年度第 %d 天 · %s）\n",
+		now.Format("2006-01-02"), weekdayZh[now.Weekday()], isoWeek, now.YearDay(), now.Format("MST")))
+
+	// Inject conversations/INDEX.md in dynamic tail (changes frequently as chats arrive)
+	injectFile(&dyn, filepath.Join(workspaceDir, "conversations", "INDEX.md"), "conversations/INDEX.md")
+
+	return strings.TrimSpace(sb.String()), strings.TrimSpace(dyn.String()), nil
 }
 
 // readFileIfExists reads a file and returns its content, or empty string if not found.

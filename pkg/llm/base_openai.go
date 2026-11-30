@@ -106,10 +106,14 @@ func buildOpenAIRequestBody(req *ChatRequest) ([]byte, error) {
 	}
 
 	messages := make([]map[string]any, 0, len(req.Messages)+2)
-	if req.System != "" {
+	if sys := req.EffectiveSystem(); sys != "" {
+		sysRole := "system"
+		if IsOpenAIReasoningModel(model) {
+			sysRole = "developer"
+		}
 		messages = append(messages, map[string]any{
-			"role":    "system",
-			"content": req.System,
+			"role":    sysRole,
+			"content": sys,
 		})
 	}
 	for _, m := range req.Messages {
@@ -125,7 +129,14 @@ func buildOpenAIRequestBody(req *ChatRequest) ([]byte, error) {
 		"stream_options": map[string]any{"include_usage": true},
 	}
 	if req.MaxTokens > 0 {
-		payload["max_tokens"] = req.MaxTokens
+		if IsOpenAIReasoningModel(model) {
+			payload["max_completion_tokens"] = req.MaxTokens
+		} else {
+			payload["max_tokens"] = req.MaxTokens
+		}
+	}
+	if effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); effort != "" && effort != "none" && IsOpenAIReasoningModel(model) {
+		payload["reasoning_effort"] = effort
 	}
 
 	if len(req.Tools) > 0 {
@@ -152,8 +163,10 @@ func buildOpenAIRequestBody(req *ChatRequest) ([]byte, error) {
 type openAIChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content   string `json:"content"`
-			ToolCalls []struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"` // DeepSeek / Qwen3 / GLM-4.5+ / Kimi K2
+			Reasoning        string `json:"reasoning"`         // OpenRouter / Ollama reasoning
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -168,8 +181,14 @@ type openAIChunk struct {
 	// OpenAI streams usage in the last chunk (stream_options.include_usage=true)
 	// or in a final chunk with empty choices.
 	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		PromptTokensDetails *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails *struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -208,9 +227,23 @@ func defaultParseOpenAISSE(ctx context.Context, body io.Reader, out chan<- Strea
 		}
 		// Emit usage if present (may arrive in the last chunk with empty choices)
 		if chunk.Usage != nil && (chunk.Usage.PromptTokens+chunk.Usage.CompletionTokens) > 0 {
+			cached := 0
+			if chunk.Usage.PromptTokensDetails != nil {
+				cached = chunk.Usage.PromptTokensDetails.CachedTokens
+			}
+			reasoning := 0
+			if chunk.Usage.CompletionTokensDetails != nil {
+				reasoning = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+			}
+			uncachedIn := chunk.Usage.PromptTokens - cached
+			if uncachedIn < 0 {
+				uncachedIn = chunk.Usage.PromptTokens
+			}
 			out <- StreamEvent{Type: EventUsage, Usage: &Usage{
-				InputTokens:  chunk.Usage.PromptTokens,
-				OutputTokens: chunk.Usage.CompletionTokens,
+				InputTokens:     uncachedIn,
+				OutputTokens:    chunk.Usage.CompletionTokens,
+				CacheReadTokens: cached,
+				ReasoningTokens: reasoning,
 			}}
 		}
 		if len(chunk.Choices) == 0 {
@@ -218,6 +251,11 @@ func defaultParseOpenAISSE(ctx context.Context, body io.Reader, out chan<- Strea
 		}
 		delta := chunk.Choices[0].Delta
 
+		if delta.ReasoningContent != "" {
+			out <- StreamEvent{Type: EventThinkingDelta, Text: delta.ReasoningContent}
+		} else if delta.Reasoning != "" {
+			out <- StreamEvent{Type: EventThinkingDelta, Text: delta.Reasoning}
+		}
 		if delta.Content != "" {
 			out <- StreamEvent{Type: EventTextDelta, Text: delta.Content}
 		}
