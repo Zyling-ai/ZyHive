@@ -1,6 +1,6 @@
 # 升级与回滚
 
-`26.8.2v1` 存在三套名称相近但保证不同的更新链路。管理员必须区分“Release 能否公开”“安装器能否替换二进制”和“运行中在线更新能否在启动失败后回滚”。
+`26.12.1v1` 存在三套名称相近但保证不同的更新链路。管理员必须区分“Release 能否公开”“安装器能否替换二进制”和“运行中在线更新能否在启动失败后回滚”。
 
 ![Draft-first 发布状态机](../assets/diagrams/release-state-machine.svg)
 
@@ -77,7 +77,7 @@ bash /tmp/zyhive-install.sh --verify-signature --yes --skip-setup
 
 6. 更新后核对版本、`/healthz`、`/readyz`、日志和一条核心业务旅程。
 
-不要复用已经撤回或内容变化过的标签。版本字符串必须匹配 `YY.M.DvN`，例如 `26.8.2v1`。
+不要复用已经撤回或内容变化过的标签。版本字符串必须匹配 `YY.M.DvN`，例如 `26.12.1v1`。
 
 ## 在线更新观察
 
@@ -88,7 +88,7 @@ curl -H "Authorization: Bearer $ZYHIVE_TOKEN" \
 curl -X POST \
   -H "Authorization: Bearer $ZYHIVE_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"version":"26.8.2v1"}' \
+  -d '{"version":"26.12.1v1"}' \
   http://127.0.0.1:8080/api/update/apply
 
 curl http://127.0.0.1:8080/api/update/status
