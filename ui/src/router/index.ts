@@ -84,6 +84,8 @@ const router = createRouter({
     { path: '/config/models', redirect: { path: '/settings', query: { tab: 'models' } } },
     { path: '/config/tools', redirect: { path: '/settings', query: { tab: 'tools' } } },
     { path: '/usage', redirect: { path: '/settings', query: { tab: 'usage' } } },
+    { path: '/traces', redirect: { path: '/settings', query: { tab: 'traces' } } },
+    { path: '/runs', redirect: { path: '/automation', query: { tab: 'runs' } } },
     { path: '/tool-audit', redirect: { path: '/settings', query: { tab: 'audit' } } },
     { path: '/logs', redirect: { path: '/settings', query: { tab: 'logs' } } },
   ],

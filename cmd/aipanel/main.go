@@ -33,6 +33,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/netguard"
 	"github.com/Zyling-ai/zyhive/pkg/project"
+	"github.com/Zyling-ai/zyhive/pkg/run"
 	"github.com/Zyling-ai/zyhive/pkg/session"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
 	"github.com/Zyling-ai/zyhive/pkg/toolaudit"
@@ -336,6 +337,20 @@ func main() {
 	// Wire cron engine into agent pool so agents can manage cron jobs via tools.
 	pool.SetCronEngine(cronEngine)
 
+	// Durable SQLite Run/Step/Checkpoint runtime ledger (Phase 4)
+	runStore, runStoreErr := run.Open(filepath.Join(agentsDir, ".runs"))
+	if runStoreErr != nil {
+		log.Printf("Warning: durable run store unavailable: %v", runStoreErr)
+	} else {
+		defer runStore.Close()
+		if recovered, err := runStore.RecoverInterrupted(); err != nil {
+			log.Printf("Warning: failed to recover interrupted runs: %v", err)
+		} else if recovered > 0 {
+			log.Printf("Recovered %d interrupted run(s) from previous session", recovered)
+		}
+		pool.SetRunStore(runStore)
+	}
+
 	// External MCP tool server manager (stdio + Streamable HTTP)
 	mcpMgr := mcp.NewManager()
 	defer mcpMgr.CloseAll()
@@ -627,6 +642,10 @@ func main() {
 		srvCtx, srvCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer srvCancel()
 		srv.Shutdown(srvCtx)
+
+		if runStore != nil {
+			_ = runStore.Close()
+		}
 	}()
 
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

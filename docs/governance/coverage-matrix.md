@@ -18,16 +18,13 @@
 
 | 范围 | 当前路由 | 标签 | 文档入口 | 覆盖 |
 | --- | --- | --- | --- | --- |
-| 登录与主对话 | `/login`、`/`、`/chats` | Stable | `docs/getting-started/first-team.md`、`docs/user-guide/agents-and-chat.md` | 已覆盖 |
-| 总览与成员 | `/dashboard`、`/agents`、`/agents/new`、`/agents/:id` | Stable | `docs/user-guide/agents-and-chat.md` | 已覆盖 |
-| 模型、渠道、工具、技能 | `/config/models`、`/config/channels`、`/config/tools`、`/skills` | Stable | `docs/user-guide/models-tools-approvals.md`、`docs/user-guide/channels.md`、`docs/user-guide/skills-and-skillopt.md` | 已覆盖 |
-| 目标、自动化与任务 | `/goals`、`/cron`、`/tasks` | Stable | `docs/user-guide/goals-cron-projects-tasks.md` | 已覆盖 |
-| 团队与项目 | `/team`、`/projects` | Stable | `docs/user-guide/workspace-memory-network.md`、`docs/user-guide/goals-cron-projects-tasks.md` | 已覆盖 |
-| 日志、用量与审计 | `/logs`、`/usage`、`/tool-audit` | Stable | `docs/user-guide/usage-audit-logs.md`、`docs/admin/observability.md` | 已覆盖 |
-| 设置 | `/settings` | Stable | `docs/user-guide/settings-update-public-chat.md`、`docs/admin/configuration.md` | 已覆盖 |
+| 工作台与登录 | `/login`、`/`（含对话/总览/历史页签） | Stable | `docs/getting-started/first-team.md`、`docs/user-guide/agents-and-chat.md` | 已覆盖 |
+| 团队工作台 | `/team`（成员/关系图/目标）、`/agents/new`、`/agents/:id` | Stable | `docs/user-guide/agents-and-chat.md`、`docs/user-guide/workspace-memory-network.md` | 已覆盖 |
+| 自动化工作台 | `/automation`（后台任务/运行追踪/定时任务/消息渠道） | Stable | `docs/user-guide/goals-cron-projects-tasks.md`、`docs/user-guide/channels.md` | 已覆盖 |
+| 知识工作台 | `/knowledge`（共享项目/技能库） | Stable | `docs/user-guide/goals-cron-projects-tasks.md`、`docs/user-guide/skills-and-skillopt.md` | 已覆盖 |
+| 设置工作台 | `/settings`（模型与厂商/工具与 MCP/运行追踪/用量/工具审计/日志/系统更新） | Stable | `docs/user-guide/models-tools-approvals.md`、`docs/user-guide/usage-audit-logs.md`、`docs/user-guide/settings-update-public-chat.md` | 已覆盖 |
 | 公开聊天 | `/chat/:agentId/:channelId`、`/chat/:agentId` | Stable | `docs/user-guide/settings-update-public-chat.md`、`docs/architecture/channels-and-public-chat.md` | 已覆盖 |
-| 兼容重定向 | `/config/skills`、`/config` | Stable（兼容） | `docs/reference/compatibility.md` | 部分覆盖；删除前需记录弃用窗口 |
-| aiteam | `/aiteam`、`/aiteam/wallet`、`/aiteam/fx`、`/aiteam/guard`、`/aiteam/judge`、`/aiteam/payroll` | Labs | `docs/labs/aiteam.md` | Labs |
+| 兼容重定向 | `/dashboard`、`/chats`、`/agents`、`/goals`、`/tasks`、`/cron`、`/projects`、`/skills`、`/config/*`、`/usage`、`/traces`、`/runs`、`/tool-audit`、`/logs` | Stable（兼容） | `docs/reference/compatibility.md` | 已覆盖 |
 
 ## 后端模块
 
@@ -45,8 +42,9 @@ API 路由事实源为 `internal/api/router.go` 与各 handler；运行时模块
 | 记忆与工作区 | `pkg/memory/`、`internal/api/memory.go`、`files.go` | Stable | `docs/user-guide/workspace-memory-network.md`、`docs/architecture/memory-and-collaboration.md` | 已覆盖 |
 | 备份、恢复与更新 | `pkg/backup/`、`internal/api/update*`、`cmd/aipanel/backup_cli*` | Stable | `docs/admin/backup-and-restore.md`、`docs/admin/upgrade-and-rollback.md` | 已覆盖 |
 | 配置与安全文件访问 | `pkg/config/`、`pkg/safefs/`、`pkg/netguard/` | Stable | `docs/admin/configuration.md`、`docs/reference/configuration-schema.md`、`docs/architecture/security-and-trust-boundaries.md` | 已覆盖 |
-| SkillOpt | `pkg/skillopt/`、`internal/api/skillopt.go` | Labs | `docs/user-guide/skills-and-skillopt.md`、`docs/archive/designs/skillopt-design.md` | 部分覆盖；设计稿不能代替当前实验操作边界 |
-| aiteam | `pkg/aiteam/`、`internal/api/aiteam_routes.go`、`aiteam_*_test.go` | Labs | `docs/labs/aiteam.md` | Labs |
+| 双向 MCP 互操作 | `pkg/mcp/`、`pkg/tools/mcp_tool.go`、`internal/api/mcp.go` | Stable | `docs/reference/feature-status.md`、`docs/user-guide/models-tools-approvals.md` | 已覆盖 |
+| 持久化 Run 与 OTel Trace | `pkg/run/`、`internal/api/runs.go`、`ui/src/views/RunsTraceView.vue` | Stable | `docs/reference/feature-status.md`、`docs/admin/observability.md` | 已覆盖 |
+| 开放 Agent Skills | `pkg/skill/`、`internal/api/agent_skills.go` | Stable | `docs/user-guide/skills-and-skillopt.md` | 已覆盖 |
 
 ## CLI
 
@@ -69,8 +67,7 @@ API 路由事实源为 `internal/api/router.go` 与各 handler；运行时模块
 | 单机服务与反向代理 | `cmd/aipanel/`、服务模板/安装逻辑、配置 schema | Stable | `docs/admin/deployment.md`、`docs/admin/configuration.md` | 已覆盖 |
 | 升级与回滚 | `internal/api/update*`、Release E2E | Stable | `docs/admin/upgrade-and-rollback.md` | 已覆盖 |
 | 备份恢复 | `pkg/backup/`、`scripts/test/release-e2e/` | Stable | `docs/admin/backup-and-restore.md` | 已覆盖 |
-| 可观测与排障 | `pkg/logging/`、日志/用量 API | Stable | `docs/admin/observability.md`、`docs/admin/troubleshooting.md` | 已覆盖 |
-| aiteam AWS 部署稿 | `docs/labs/aiteam/aiteam-deploy-aws.md` | Labs/历史 | `docs/labs/aiteam.md`、`docs/archive/README.md` | 不作为当前生产部署说明 |
+| 可观测与排障 | `pkg/logging/`、`pkg/run/`、日志/用量/运行追踪 API | Stable | `docs/admin/observability.md`、`docs/admin/troubleshooting.md` | 已覆盖 |
 
 ## 安全
 
@@ -81,7 +78,6 @@ API 路由事实源为 `internal/api/router.go` 与各 handler；运行时模块
 | 文件、网络与敏感数据 | `pkg/safefs/`、`pkg/netguard/`、配置权限测试 | Stable + Accepted Risk | `docs/admin/security-hardening.md`、`docs/reference/data-layout.md` | 已覆盖 |
 | 供应链 | 发布脚本、`.github/workflows/release-e2e.yml`、SBOM/签名/provenance 门禁 | Stable + Accepted Risk | `docs/architecture/release-architecture.md`、`docs/getting-started/installation.md` | 已覆盖 |
 | 单机、非多租户、第三方与 Agent 副作用 | 当前架构和运行模型 | Accepted Risk | `docs/reference/feature-status.md` | 已覆盖；发布评审必须复核 |
-| 实验 Sandbox 与 aiteam 资金语义 | `pkg/aiteam/` 及实验开关 | Labs + Accepted Risk | `docs/labs/aiteam.md`、`docs/architecture/tools-policy-and-approval.md` | Labs |
 
 ## 版本与发布
 

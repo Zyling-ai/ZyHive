@@ -26,7 +26,7 @@
   <rect x="68" y="350" width="238" height="68" class="node"/>
 <text x="187" y="390" class="nodeText"><tspan x="187" dy="0">动态工具</tspan></text>
   <rect x="68" y="432" width="238" height="68" class="node"/>
-<text x="187" y="472" class="nodeText"><tspan x="187" dy="0">ACP / Skills</tspan></text>
+<text x="187" y="472" class="nodeText"><tspan x="187" dy="0">MCP / Skills</tspan></text>
 <text x="281" y="602" class="step"><tspan x="281" dy="0">01</tspan></text>
   <path d="M330,405 L344,405" class="arrow"/>
   <rect x="350" y="190" width="278" height="430" class="card"/>

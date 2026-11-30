@@ -7,7 +7,6 @@
 - [文档政策](documentation-policy.md)：事实源优先级、状态标签、更新责任以及版本、截图、图表规则。
 - [覆盖矩阵](coverage-matrix.md)：UI、后端、CLI、部署、安全、版本与文档入口的证据和文档覆盖。
 - [Labs](../labs/README.md)：实验能力的共同边界。
-- [aiteam 实验边界](../labs/aiteam.md)：aiteam 的启用、风险和非承诺范围。
 - [历史文档索引](../archive/README.md)：现存历史材料的分类与使用警告。
 
 ## 最小治理流程

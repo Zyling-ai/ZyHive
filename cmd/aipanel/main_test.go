@@ -183,9 +183,9 @@ func TestSystemPromptBuilder(t *testing.T) {
 		t.Fatalf("BuildSystemPrompt: %v", err)
 	}
 
-	// Should contain date/time
-	if !strings.Contains(prompt, "Current date and time:") {
-		t.Error("prompt missing date/time header")
+	// Should contain cache-friendly day-level date header
+	if !strings.Contains(prompt, "Current date:") {
+		t.Error("prompt missing date header")
 	}
 
 	// Should contain identity content
@@ -208,8 +208,8 @@ func TestSystemPromptMissingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSystemPrompt with no files: %v", err)
 	}
-	if !strings.Contains(prompt, "Current date and time:") {
-		t.Error("prompt missing date/time even with no identity files")
+	if !strings.Contains(prompt, "Current date:") {
+		t.Error("prompt missing date header even with no identity files")
 	}
 }
 
