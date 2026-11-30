@@ -12,9 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Zyling-ai/zyhive/pkg/aiteam/flags"
-	"github.com/Zyling-ai/zyhive/pkg/aiteam/sandbox"
-	aiteamWallet "github.com/Zyling-ai/zyhive/pkg/aiteam/wallet"
 	"github.com/Zyling-ai/zyhive/pkg/artifact"
 	"github.com/Zyling-ai/zyhive/pkg/llm"
 	"github.com/Zyling-ai/zyhive/pkg/project"
@@ -34,7 +31,6 @@ type Registry struct {
 	agentDir        string                                     // parent dir of workspace (contains config.json)
 	agentID         string                                     // agent ID (used for self-management tools)
 	sessionID       string                                     // current session ID (passed to spawn so NotifyFunc can reply)
-	wallet          *aiteamWallet.Store                        // optional: aiteam wallet for wallet_balance tool
 	projectMgr      *project.Manager                           // shared project workspace (nil = no project access)
 	agentEnv        map[string]string                          // per-agent env vars injected into exec (bypass sanitize)
 	subagentMgr     *subagent.Manager                          // background task manager (nil = no subagent tools)
@@ -53,7 +49,6 @@ type Registry struct {
 
 	cronEngine   CronEngine      // optional: cron_* tools
 	sessionTools *sessionToolSet // optional: sessions_* tools
-	acpLister    ACPAgentLister  // optional: acp_list + acp_spawn tools
 
 	// F-01 (26.5.12v1) — approval mode (`policy=ask`).
 	// When a tool name appears in askNames, Execute blocks on broker.Request
@@ -105,24 +100,10 @@ func New(workspaceDir, agentDir, agentID string) *Registry {
 	// Network tools — 通讯录 / 群档案维护 (AI 主动追加事实/偏好/规则/议题/待跟进)
 	r.register(networkNoteDef, r.handleNetworkNote)
 	r.register(chatNoteDef, r.handleChatNote)
-	// SkillOpt tools — AI 自记预测 / 回填结果，驱动技能自进化闭环
-	r.register(skilloptPredictDef, r.handleSkilloptPredict)
-	r.register(skilloptOracleDef, r.handleSkilloptOracle)
-	// aiteam wallet_balance (PR-001 S5) — read-only USDT; only registered
-	// when ZYHIVE_EXPERIMENTAL_WALLET=1. AI sees no wallet ability at all
-	// when the flag is off.
-	if flags.WalletEnabled() {
-		r.register(walletBalanceDef, r.handleWalletBalance)
-	}
 	// Always register subagent tools (nil mgr returns "not configured" error)
 	r.registerSubagentTools()
 	return r
 }
-
-// SetWallet wires the optional aiteam wallet (PR-001). Pass nil to disable.
-// Idempotent. Called by Pool when registering tools for an agent so the
-// wallet_balance tool can read the current ledger.
-func (r *Registry) SetWallet(w *aiteamWallet.Store) { r.wallet = w }
 
 // NewSkillStudio creates a sandboxed Registry for the SkillStudio AI.
 // File writes are restricted to skills/{skillID}/ only.
@@ -958,24 +939,6 @@ func (r *Registry) handleBashWS(parent context.Context, input json.RawMessage) (
 		timeout = 120 * time.Second
 	}
 
-	// PR-007 (S2, 26.5.10v8): when ZYHIVE_EXPERIMENTAL_SANDBOX=1, route
-	// the exec call through pkg/aiteam/sandbox which adds Setpgid +
-	// per-run tmp HOME + output truncation + process-group kill on
-	// timeout. When the flag is off (default) we fall through to the
-	// legacy path below — behaviour is byte-identical to 26.5.10v7.
-	if flags.SandboxEnabled() {
-		res, sbErr := sandbox.Run(parent, sandbox.Options{
-			Command: command,
-			WorkDir: r.workspaceDir,
-			Env:     env,
-			Limits:  sandbox.Limits{WallClock: timeout},
-		})
-		if sbErr != nil {
-			return "", sbErr
-		}
-		return sandbox.FormatToolOutput(res, timeout), nil
-	}
-
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
@@ -1020,35 +983,6 @@ func (r *Registry) handleBashWS(parent context.Context, input json.RawMessage) (
 		return "(command completed successfully, no output)", nil
 	}
 	return output, nil
-}
-
-// handleWalletBalance returns the agent's USDT balance + recent ledger.
-// Read-only by design — the LLM never sees a credit / transfer / debit
-// tool to defeat prompt-injection-style "send all your money to ..."
-// attacks. Format is JSON so the model can quote it cleanly.
-func (r *Registry) handleWalletBalance(_ context.Context, _ json.RawMessage) (string, error) {
-	if r.wallet == nil {
-		return "", fmt.Errorf("wallet not configured (require ZYHIVE_EXPERIMENTAL_WALLET=1)")
-	}
-	if r.agentID == "" {
-		return "", fmt.Errorf("wallet_balance requires registry agent id")
-	}
-	bal := r.wallet.Balance(r.agentID)
-	ledger, err := r.wallet.Ledger(r.agentID, 10)
-	if err != nil {
-		return "", err
-	}
-	out := map[string]any{
-		"agent_id":      r.agentID,
-		"balance_usdt":  bal.String(),
-		"currency":      "USDT",
-		"recent_ledger": ledger,
-	}
-	data, mErr := json.MarshalIndent(out, "", "  ")
-	if mErr != nil {
-		return "", mErr
-	}
-	return string(data), nil
 }
 
 // ── Self-Management Handlers ─────────────────────────────────────────────────

@@ -58,24 +58,6 @@
             {{ updater.updateStatus.value?.progress != null ? updater.updateStatus.value.progress + '%' : '' }}
           </span>
         </span>
-        <!-- aiteam currency switcher — only when any aiteam flag is on -->
-        <el-dropdown v-if="aiteamAny" @command="changeCurrency" trigger="click" size="small" style="margin-left:6px">
-          <span class="header-link" style="cursor:pointer" title="显示币种">
-            💱 <span class="header-hide-xs">{{ currencyHook.currency.value }}</span>
-          </span>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item
-                v-for="c in SUPPORTED_CURRENCIES"
-                :key="c"
-                :command="c"
-                :class="{ 'is-active': currencyHook.currency.value === c }"
-              >
-                {{ c }}
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
         <!-- F-01: 审批中心铃铛（有 pending 时显示 badge） -->
         <el-popover
           v-if="approvalPending.length > 0"
@@ -202,132 +184,39 @@
           class="sidebar-menu"
           @select="onMenuSelect"
         >
-          <!-- 聊天（默认首页） -->
+          <!-- 1. 工作台（对话 / 全部对话 / 运行概览） -->
           <el-menu-item index="/">
             <el-icon>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
               </svg>
             </el-icon>
-            <template #title>聊天</template>
+            <template #title>工作台</template>
           </el-menu-item>
 
-          <!-- 仪表盘 -->
-          <el-menu-item index="/dashboard">
-            <el-icon><HomeFilled /></el-icon>
-            <template #title>仪表盘</template>
-          </el-menu-item>
-
-          <el-divider style="margin: 6px 0" />
-
-          <!-- 团队 -->
-          <el-menu-item index="/agents">
-            <el-icon><User /></el-icon>
-            <template #title>成员</template>
-          </el-menu-item>
-
+          <!-- 2. 团队（AI 成员 / 关系与通讯录 / 目标规划） -->
           <el-menu-item index="/team">
-            <el-icon><Share /></el-icon>
-            <template #title>通讯录</template>
+            <el-icon><User /></el-icon>
+            <template #title>团队</template>
           </el-menu-item>
 
-          <el-menu-item index="/goals">
-            <el-icon><Flag /></el-icon>
-            <template #title>规划</template>
-          </el-menu-item>
-
-          <el-menu-item index="/projects">
-            <el-icon><Folder /></el-icon>
-            <template #title>项目</template>
-          </el-menu-item>
-
-          <el-divider style="margin: 6px 0" />
-
-          <!-- 工作 -->
-          <el-menu-item index="/chats">
-            <el-icon><ChatLineRound /></el-icon>
-            <template #title>对话管理</template>
-          </el-menu-item>
-
-          <el-menu-item index="/skills">
-            <el-icon><MagicStick /></el-icon>
-            <template #title>技能管理</template>
-          </el-menu-item>
-
-          <el-menu-item index="/cron">
-            <el-icon><Timer /></el-icon>
-            <template #title>定时任务</template>
-          </el-menu-item>
-
-          <el-menu-item index="/tasks">
+          <!-- 3. 自动化（后台任务 / 定时任务 / 消息渠道） -->
+          <el-menu-item index="/automation">
             <el-icon><Operation /></el-icon>
-            <template #title>后台任务</template>
+            <template #title>自动化</template>
           </el-menu-item>
 
-          <el-divider style="margin: 6px 0" />
-
-          <!-- 系统 -->
-          <el-menu-item index="/config/models">
-            <el-icon><Cpu /></el-icon>
-            <template #title>模型配置</template>
+          <!-- 4. 知识（共享项目 / 技能库） -->
+          <el-menu-item index="/knowledge">
+            <el-icon><Folder /></el-icon>
+            <template #title>知识</template>
           </el-menu-item>
 
-          <el-menu-item index="/config/tools">
-            <el-icon><SetUp /></el-icon>
-            <template #title>密钥管理</template>
-          </el-menu-item>
-
-          <el-menu-item index="/logs">
-            <el-icon><Document /></el-icon>
-            <template #title>日志</template>
-          </el-menu-item>
-
-          <el-menu-item index="/usage">
-            <el-icon><TrendCharts /></el-icon>
-            <template #title>用量统计</template>
-          </el-menu-item>
-
-          <el-menu-item index="/tool-audit">
-            <el-icon><Search /></el-icon>
-            <template #title>工具审计</template>
-          </el-menu-item>
-
+          <!-- 5. 设置（模型 / 工具与密钥 / 用量 / 审计 / 日志 / 系统） -->
           <el-menu-item index="/settings">
             <el-icon><Tools /></el-icon>
-            <template #title>系统设置</template>
+            <template #title>设置</template>
           </el-menu-item>
-
-          <!-- aiteam experimental — only shown when any aiteam flag is on -->
-          <el-sub-menu v-if="aiteamAny" index="aiteam-group">
-            <template #title>
-              <el-icon><Coin /></el-icon>
-              <span>🧪 aiteam</span>
-            </template>
-            <el-menu-item index="/aiteam">
-              <el-icon><DataAnalysis /></el-icon>
-              <template #title>总览</template>
-            </el-menu-item>
-            <el-menu-item index="/aiteam/wallet" v-if="aiteamFlags.ZYHIVE_EXPERIMENTAL_WALLET">
-              <el-icon><Wallet /></el-icon>
-              <template #title>钱包</template>
-            </el-menu-item>
-            <el-menu-item index="/aiteam/fx" v-if="aiteamFlags.ZYHIVE_EXPERIMENTAL_WALLET">
-              <el-icon><Money /></el-icon>
-              <template #title>汇率</template>
-            </el-menu-item>
-            <el-menu-item index="/aiteam/guard" v-if="aiteamFlags.ZYHIVE_EXPERIMENTAL_BUDGETGUARD">
-              <el-icon><Warning /></el-icon>
-              <template #title>护栏</template>
-            </el-menu-item>
-            <el-menu-item index="/aiteam/judge" v-if="aiteamFlags.ZYHIVE_EXPERIMENTAL_JUDGE">
-              <el-icon><Medal /></el-icon>
-              <template #title>评分</template>
-            </el-menu-item>
-            <el-menu-item index="/aiteam/payroll" v-if="aiteamFlags.ZYHIVE_EXPERIMENTAL_PAYROLL">
-              <el-icon><Tickets /></el-icon>
-              <template #title>工资</template>
-            </el-menu-item>
-          </el-sub-menu>
         </el-menu>
 
         <!-- Sidebar footer -->
@@ -351,14 +240,8 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-// Element Plus icons for the aiteam menu group (P2-S4)
-import {
-  Coin, DataAnalysis, Wallet, Money, Warning, Medal, Tickets,
-} from '@element-plus/icons-vue'
 import api from './api'
 import { useUpdater } from './composables/useUpdater'
-import { useCurrency, SUPPORTED_CURRENCIES, type Currency } from './composables/useCurrency'
-import { getFlags } from './api/aiteam'
 import { useApprovals, startApprovals, stopApprovals, approve as apvApprove, deny as apvDeny } from './composables/useApprovals'
 
 // F-01: 全局审批 store（仅登录态下启动 SSE 连接）
@@ -395,26 +278,6 @@ const appVersion = ref('')
 const updateInfo = ref<{ latest: string; releaseUrl: string } | null>(null)
 const isMobile = ref(false)
 const mobileDrawerOpen = ref(false)
-
-// aiteam (experimental) state — P2-S4
-const aiteamAny = ref(false)
-const aiteamFlags = ref<Record<string, boolean>>({})
-const currencyHook = useCurrency()
-
-async function refreshAITeamFlags() {
-  try {
-    const f = await getFlags()
-    aiteamAny.value = !!f.any
-    aiteamFlags.value = f.flags || {}
-  } catch {
-    aiteamAny.value = false
-    aiteamFlags.value = {}
-  }
-}
-
-function changeCurrency(c: Currency) {
-  currencyHook.setCurrency(c)
-}
 
 // 全局升级器：顶栏按钮点击直接弹确认 → 一键升级，进度条显示在 header 下方 banner
 const updater = useUpdater()
@@ -512,13 +375,20 @@ const sidebarWidth = computed(() => {
 })
 
 const activeMenu = computed(() => {
-  const path = route.path
-  if (path.startsWith('/agents/')) return '/agents'
-  return path
+  const nav = route.meta.nav
+  if (typeof nav === 'string') return nav
+  if (route.path.startsWith('/agents/')) return '/team'
+  return route.path
 })
 
-// 聊天页：撑满高度，不需要 padding
-const isChatPage = computed(() => route.path === '/')
+// 工作台 / Hub 页面自带顶栏与内边距，主容器不重复加 padding
+const isChatPage = computed(() =>
+  route.path === '/' ||
+  route.path === '/team' ||
+  route.path === '/automation' ||
+  route.path === '/knowledge' ||
+  route.path === '/settings'
+)
 
 function onLogoClick() {
   if (isMobile.value) {
@@ -562,9 +432,6 @@ function logout() {
 onMounted(async () => {
   checkMobile()
   window.addEventListener('resize', checkMobile)
-
-  // P2-S4: fetch aiteam flags so the menu group can decide visibility
-  refreshAITeamFlags()
 
   // Fetch current version
   try {
