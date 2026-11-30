@@ -32,6 +32,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/chatlog"
 	"github.com/Zyling-ai/zyhive/pkg/config"
 	"github.com/Zyling-ai/zyhive/pkg/llm"
+	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/project"
 	"github.com/Zyling-ai/zyhive/pkg/runner"
 	"github.com/Zyling-ai/zyhive/pkg/session"
@@ -55,6 +56,7 @@ type chatHandler struct {
 	// the SSE chat handler installs a BudgetCheck adapter on the runner so
 	// turns are pre-flighted before any LLM call.
 	budgetStore *budget.Store
+	mcpMgr      *mcp.Manager
 }
 
 // Chat POST /api/agents/:id/chat
@@ -251,6 +253,9 @@ func (h *chatHandler) execRunner(
 		toolRegistry = tools.New(workspaceDir, filepath.Dir(workspaceDir), agentID)
 		if h.projectMgr != nil {
 			toolRegistry.WithProjectAccess(h.projectMgr)
+		}
+		if h.mcpMgr != nil {
+			toolRegistry.WithMCPManager(h.mcpMgr)
 		}
 	}
 	if len(agEnv) > 0 {

@@ -23,6 +23,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/cron"
 	"github.com/Zyling-ai/zyhive/pkg/goal"
 	"github.com/Zyling-ai/zyhive/pkg/logging"
+	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/project"
 	"github.com/Zyling-ai/zyhive/pkg/session"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
@@ -115,8 +116,13 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 	// Whitelist management
 	agents.DELETE("/:id/channels/:chId/allowed/:userId", agChH.RemoveAllowed)
 
+	var mcpMgr *mcp.Manager
+	if pool != nil {
+		mcpMgr = pool.MCPManager()
+	}
+
 	// Chat (streaming SSE) — background worker architecture
-	chatH := &chatHandler{cfg: cfg, manager: mgr, projectMgr: projectMgr, subagentMgr: subagentMgr, workerPool: workerPool, usageStore: usageStore, budgetStore: budgetStore}
+	chatH := &chatHandler{cfg: cfg, manager: mgr, projectMgr: projectMgr, subagentMgr: subagentMgr, workerPool: workerPool, usageStore: usageStore, budgetStore: budgetStore, mcpMgr: mcpMgr}
 	agents.POST("/:id/chat", chatH.Chat)                // enqueue + stream
 	agents.GET("/:id/chat/stream", chatH.StreamSession) // reconnect: subscribe to broadcaster
 	agents.GET("/:id/chat/status", chatH.SessionStatus) // poll status
@@ -252,6 +258,18 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 		toolsGroup.PATCH("/:id", toolH.Update)
 		toolsGroup.DELETE("/:id", toolH.Delete)
 		toolsGroup.POST("/:id/test", toolH.Test)
+	}
+
+	// MCP Client registry & ZyHive MCP Server (Streamable HTTP)
+	mcpH := newMCPHandler(cfg, configFilePath, mcpMgr, mgr, pool, subagentMgr)
+	v1.POST("/mcp", mcpH.ServeMCP)
+	mcpServers := v1.Group("/mcp/servers")
+	{
+		mcpServers.GET("", mcpH.ListServers)
+		mcpServers.POST("", mcpH.CreateServer)
+		mcpServers.PATCH("/:id", mcpH.UpdateServer)
+		mcpServers.DELETE("/:id", mcpH.DeleteServer)
+		mcpServers.POST("/:id/test", mcpH.TestServer)
 	}
 
 	// Per-agent skill management
