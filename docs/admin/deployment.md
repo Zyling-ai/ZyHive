@@ -1,6 +1,6 @@
 # 部署
 
-本文以 `26.8.2v1` 为基线。正式 Release 仅提供 Linux/macOS 的 amd64、arm64 四个目标，不支持 32 位 ARM 和 Windows。
+本文以 `26.12.1v1` 为基线。正式 Release 仅提供 Linux/macOS 的 amd64、arm64 四个目标，不支持 32 位 ARM 和 Windows。
 
 ![ZyHive 单机部署拓扑](../assets/diagrams/deployment-topology.svg)
 
@@ -17,7 +17,7 @@
 
 ```bash
 curl -fsSL https://install.zyling.ai/install -o /tmp/zyhive-install.sh
-ZYHIVE_VERSION=26.8.2v1 \
+ZYHIVE_VERSION=26.12.1v1 \
 ZYHIVE_VERIFY_SIGNATURE=1 \
 bash /tmp/zyhive-install.sh --verify-signature --bind localhost --skip-setup
 ```
@@ -118,6 +118,6 @@ curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-`/healthz` 应返回 HTTP 200、`status: "ok"` 和 `version: "26.8.2v1"`。`/readyz` 可能因 Cron 未启动、会话积压或已探测 Provider 全部失败返回 503；需要结合响应中的 `checks` 排查。
+`/healthz` 应返回 HTTP 200、`status: "ok"` 和 `version: "26.12.1v1"`。`/readyz` 可能因 Cron 未启动、会话积压或已探测 Provider 全部失败返回 503；需要结合响应中的 `checks` 排查。
 
 部署完成后立即备份管理员 Token，并从非授权网络验证端口不可达。ZyHive 没有内建 HA 或多节点协调；同一数据目录不得由多个实例并发挂载。

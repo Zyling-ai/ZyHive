@@ -4,6 +4,14 @@
 
 ---
 
+## [26.12.1v1] — 2026-12-01 · 🚀 v2 架构全面升级与收敛
+
+- **仓库瘦身与 P1 安全加固**：移除仓库中误提交的预编译二进制、冗余根目录 `ui_dist/` 与运行态目录并加固 `.gitignore`；彻底隔离公开 Web 聊天（Public Web Chat）系统提示以杜绝私密记忆、通讯录与环境变量泄露；默认开启 `gin.ReleaseMode` 与浏览器安全响应头；完善前端鉴权路由守卫、审批 SSE 生命周期与真实重启超时反馈。
+- **实验模块清理与 5 大工作台收敛**：移除实验性 `aiteam`、`SkillOpt` 与 `ACP` 模块及相关依赖，抽离独立工具审批审计日志；将 27 个分散视图与 17 项侧栏收敛为 **工作台 / 团队 / 自动化 / 知识 / 设置** 五大工作台（全量保留旧路径兼容重定向），并在成员页新增一键启动团队模板。
+- **2026 现代化多模型引擎**：新增统一 2026 模型能力与缓存折扣目录；新增原生 **Google Gemini** SSE 适配器与 **OpenAI Responses API**（`/v1/responses`）客户端；升级 OpenAI 兼容层支持推理模型参数与通用 `reasoning_content`；实现真实 **Anthropic Prompt Caching**（`cache_control: ephemeral`）与 Extended Thinking；拆分系统提示为稳定前缀与动态尾缀并支持 `#深思考` / `#简答` / `#急` 推理强度调节与模型窗口自适应压缩。
+- **双向 MCP 与开放 Agent Skills**：内置纯 Go MCP Client（stdio 最小环境隔离 + SSRF 防护 Streamable HTTP）动态挂载外部工具并统一受 `ToolPolicy`（`group:mcp`）、审批与审计治理；对外提供 **ZyHive MCP Server**（`POST /api/mcp`）；原生支持开放 **Agent Skills**（`SKILL.md` YAML frontmatter + `scripts/` + `references/` + 渐进披露索引）并向后兼容旧 `skill.json`。
+- **持久化 Run 引擎与 OTel Trace 瀑布图**：基于零 CGO 纯 Go SQLite（WAL）持久化每一次 Run、Step（模型/工具/压缩）与检查点，支持重启崩溃恢复、一键重试、OpenTelemetry GenAI Trace 导出以及全新的运行追踪瀑布图界面。
+
 ## Documentation — 2026-08-02 · 分层知识体系与可视化
 
 - 以 `26.8.2v1` 代码、测试和正式 Release 为事实源，重构用户、部署、架构、开发与参考文档；
