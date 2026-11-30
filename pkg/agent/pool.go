@@ -23,6 +23,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/memory"
 	"github.com/Zyling-ai/zyhive/pkg/project"
+	"github.com/Zyling-ai/zyhive/pkg/run"
 	"github.com/Zyling-ai/zyhive/pkg/runner"
 	"github.com/Zyling-ai/zyhive/pkg/session"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
@@ -57,6 +58,8 @@ type Pool struct {
 	cronEngine *cron.Engine // optional: enables cron_list/add/remove tools
 
 	mcpMgr *mcp.Manager // optional: mounts external MCP server tools
+
+	runStore *run.Store // optional: durable SQLite Run/Step/Checkpoint store
 
 	approvalBroker *tools.Broker // shared policy approval broker
 
@@ -196,7 +199,7 @@ func (p *Pool) startAgentHeartbeat(agentID string, cfg *config.HeartbeatConfig) 
 						defer func() { <-active }()
 						runCtx, runCancel := context.WithTimeout(ctx, 5*time.Minute)
 						defer runCancel()
-						if _, err := p.Run(runCtx, agentID, prompt); err != nil && ctx.Err() == nil {
+						if _, err := p.RunWithSource(runCtx, agentID, prompt, "heartbeat"); err != nil && ctx.Err() == nil {
 							log.Printf("[heartbeat] agent %s: %v", agentID, err)
 						}
 					}()
@@ -429,6 +432,12 @@ func (p *Pool) SetMCPManager(m *mcp.Manager) { p.mcpMgr = m }
 
 // MCPManager returns the configured MCP manager (may be nil).
 func (p *Pool) MCPManager() *mcp.Manager { return p.mcpMgr }
+
+// SetRunStore attaches the durable SQLite Run/Step/Checkpoint store.
+func (p *Pool) SetRunStore(s *run.Store) { p.runStore = s }
+
+// RunStore returns the configured Run store (may be nil).
+func (p *Pool) RunStore() *run.Store { return p.runStore }
 
 // Manager returns the underlying agent manager.
 func (p *Pool) Manager() *Manager { return p.manager }
@@ -778,6 +787,12 @@ func (p *Pool) CallLLMOnce(ctx context.Context, agentID, system, user string) (s
 // Run executes a message against the specified agent and returns the full
 // response text (collects all text_delta events).
 func (p *Pool) Run(ctx context.Context, agentID, message string) (string, error) {
+	return p.RunWithSource(ctx, agentID, message, "agent")
+}
+
+// RunWithSource executes a message against the specified agent while tagging
+// the durable Run record with the originating source (e.g. "agent", "heartbeat", "mcp").
+func (p *Pool) RunWithSource(ctx context.Context, agentID, message, source string) (string, error) {
 	// Special: memory consolidation trigger from cron
 	if message == "__MEMORY_CONSOLIDATE__" {
 		return p.ConsolidateMemory(ctx, agentID)
@@ -822,6 +837,8 @@ func (p *Pool) Run(ctx context.Context, agentID, message string) (string, error)
 		BudgetCheck:         p.budgetChecker(),
 		CapabilitiesContext: BuildCapabilitiesContext(toolRegistry, ag, p.cfg, ag.WorkspaceDir),
 		ToolAudit:           toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
+		RunStore:            p.runStore,
+		RunSource:           source,
 	})
 
 	// Run and collect all text
@@ -913,6 +930,8 @@ func (p *Pool) RunStreamEvents(ctx context.Context, agentID, message, sessionID 
 		CurrentSessionContext: BuildSessionContext(store, sessionID),
 		ExtraContext:          strings.Join(extraSystemContext, "\n"),
 		ToolAudit:             toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
+		RunStore:              p.runStore,
+		RunSource:             "channel",
 	})
 
 	raw := r.Run(ctx, message)
@@ -976,6 +995,8 @@ func (p *Pool) RunStream(ctx context.Context, agentID, message, sessionID string
 		CapabilitiesContext:   BuildCapabilitiesContext(toolRegistry, ag, p.cfg, ag.WorkspaceDir),
 		CurrentSessionContext: BuildSessionContext(store, sessionID),
 		ToolAudit:             toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
+		RunStore:              p.runStore,
+		RunSource:             "chat",
 	})
 
 	return r.Run(ctx, message), nil
@@ -1115,6 +1136,12 @@ func (p *Pool) subagentRunFuncExt() subagent.RunFuncExt {
 			}
 			p.finalizeToolRegistry(toolRegistry, ag, task.SessionID)
 
+			runSource := "subagent"
+			if strings.HasPrefix(task.SessionID, "cron-") {
+				runSource = "cron"
+			} else if task.Label == "mcp-dispatch" {
+				runSource = "mcp"
+			}
 			r := runner.New(runner.Config{
 				AgentID:               ag.ID,
 				WorkspaceDir:          ag.WorkspaceDir,
@@ -1134,6 +1161,8 @@ func (p *Pool) subagentRunFuncExt() subagent.RunFuncExt {
 				CapabilitiesContext:   BuildCapabilitiesContext(toolRegistry, ag, p.cfg, ag.WorkspaceDir),
 				CurrentSessionContext: BuildSessionContext(store, task.SessionID),
 				ToolAudit:             toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
+				RunStore:              p.runStore,
+				RunSource:             runSource,
 			})
 
 			for ev := range r.Run(ctx, enrichedTask) {
@@ -1203,6 +1232,10 @@ func (p *Pool) SubagentRunFunc() subagent.RunFunc {
 			}
 			p.finalizeToolRegistry(toolRegistry, ag, sessionID)
 
+			runSource := "subagent"
+			if strings.HasPrefix(sessionID, "cron-") {
+				runSource = "cron"
+			}
 			r := runner.New(runner.Config{
 				AgentID:               ag.ID,
 				WorkspaceDir:          ag.WorkspaceDir,
@@ -1222,6 +1255,8 @@ func (p *Pool) SubagentRunFunc() subagent.RunFunc {
 				CapabilitiesContext:   BuildCapabilitiesContext(toolRegistry, ag, p.cfg, ag.WorkspaceDir),
 				CurrentSessionContext: BuildSessionContext(store, sessionID),
 				ToolAudit:             toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
+				RunStore:              p.runStore,
+				RunSource:             runSource,
 			})
 
 			for ev := range r.Run(ctx, task) {

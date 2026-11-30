@@ -34,6 +34,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/llm"
 	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/project"
+	"github.com/Zyling-ai/zyhive/pkg/run"
 	"github.com/Zyling-ai/zyhive/pkg/runner"
 	"github.com/Zyling-ai/zyhive/pkg/session"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
@@ -57,6 +58,7 @@ type chatHandler struct {
 	// turns are pre-flighted before any LLM call.
 	budgetStore *budget.Store
 	mcpMgr      *mcp.Manager
+	runStore    *run.Store
 }
 
 // Chat POST /api/agents/:id/chat
@@ -394,6 +396,8 @@ func (h *chatHandler) execRunner(
 		CapabilitiesContext:   capCtx,
 		CurrentSessionContext: agent.BuildSessionContext(store, sessionID),
 		ToolAudit:             toolaudit.New(filepath.Dir(workspaceDir)),
+		RunStore:              h.runStore,
+		RunSource:             "chat",
 	})
 
 	// Chatlog: write user message entry
@@ -460,14 +464,26 @@ func runEventToJSON(ev runner.RunEvent) []byte {
 	case "usage":
 		m["input_tokens"] = ev.InputTokens
 		m["output_tokens"] = ev.OutputTokens
+		if ev.CacheReadTokens > 0 {
+			m["cache_read_tokens"] = ev.CacheReadTokens
+		}
+		if ev.CacheWriteTokens > 0 {
+			m["cache_write_tokens"] = ev.CacheWriteTokens
+		}
 	case "done":
 		m["sessionId"] = ev.SessionID
 		m["tokenEstimate"] = ev.TokenEstimate
+		if ev.RunID != "" {
+			m["runId"] = ev.RunID
+		}
 		// Only include token counts if both are non-zero (complete data)
 		// Avoids overwriting a correct usage event with a partial done event
 		if ev.InputTokens > 0 && ev.OutputTokens > 0 {
 			m["input_tokens"] = ev.InputTokens
 			m["output_tokens"] = ev.OutputTokens
+		}
+		if ev.CacheReadTokens > 0 {
+			m["cache_read_tokens"] = ev.CacheReadTokens
 		}
 	case "compaction_start":
 		m["tokens_before"] = ev.CompactionTokensBefore

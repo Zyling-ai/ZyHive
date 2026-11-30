@@ -12,15 +12,20 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Zyling-ai/zyhive/pkg/llm"
+	"github.com/Zyling-ai/zyhive/pkg/run"
 	"github.com/Zyling-ai/zyhive/pkg/session"
 	"github.com/Zyling-ai/zyhive/pkg/toolaudit"
 	"github.com/Zyling-ai/zyhive/pkg/tools"
@@ -96,6 +101,12 @@ type Config struct {
 	// models that support it ("" | "none" | "low" | "medium" | "high").
 	// When empty, inferred from user hashtag chips (#深思考 -> high, #简答/#急 -> low).
 	ReasoningEffort string
+
+	// Optional: durable SQLite Run/Step/Checkpoint store. When non-nil, every
+	// turn records its lifecycle, model/tool/compaction steps, checkpoints, and
+	// final cache-aware cost into SQLite for crash recovery & trace inspection.
+	RunStore  *run.Store
+	RunSource string // "chat" | "channel" | "cron" | "subagent" | "mcp" | "heartbeat" | "agent"
 }
 
 // budgetExceededError is the typed error surfaced when BudgetCheck blocks
@@ -206,6 +217,7 @@ type RunEvent struct {
 	// 不能靠顺序或 activeToolId）
 	ToolCallID string
 	// Done event extras
+	RunID         string
 	SessionID     string
 	TokenEstimate int
 	// Usage event extras
@@ -460,7 +472,104 @@ func stripToolResultBlocks(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) error {
+// runRecorder wraps optional durable SQLite run/step/checkpoint tracking so
+// Runner.run stays concise and race-free across parallel tool goroutines.
+type runRecorder struct {
+	store *run.Store
+	runID string
+	seq   atomic.Int32
+}
+
+func newRunRecorder(cfg Config, userMsg string) *runRecorder {
+	if cfg.RunStore == nil {
+		return nil
+	}
+	source := strings.TrimSpace(cfg.RunSource)
+	if source == "" {
+		if cfg.ParentSessionID != "" {
+			source = "subagent"
+		} else {
+			source = "chat"
+		}
+	}
+	id := "run-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	if err := cfg.RunStore.CreateRun(run.Run{
+		ID:        id,
+		AgentID:   cfg.AgentID,
+		SessionID: cfg.SessionID,
+		Source:    source,
+		Provider:  cfg.Provider,
+		Model:     cfg.Model,
+		Prompt:    userMsg,
+		Status:    run.StatusRunning,
+	}); err != nil {
+		log.Printf("[run] CreateRun failed agent=%s: %v", cfg.AgentID, err)
+		return nil
+	}
+	return &runRecorder{store: cfg.RunStore, runID: id}
+}
+
+func (rec *runRecorder) id() string {
+	if rec == nil {
+		return ""
+	}
+	return rec.runID
+}
+
+func (rec *runRecorder) startStep(kind, name, inputPreview string) string {
+	if rec == nil {
+		return ""
+	}
+	seq := int(rec.seq.Add(1))
+	stepID := fmt.Sprintf("%s-s%03d", rec.runID, seq)
+	if err := rec.store.StartStep(run.Step{
+		ID:           stepID,
+		RunID:        rec.runID,
+		Seq:          seq,
+		Kind:         kind,
+		Name:         name,
+		Status:       "running",
+		InputPreview: inputPreview,
+	}); err != nil {
+		log.Printf("[run] StartStep failed run=%s step=%s: %v", rec.runID, stepID, err)
+	}
+	return stepID
+}
+
+func (rec *runRecorder) finishStep(stepID, status, outputPreview string, inTok, outTok, cacheRead int, errMsg string) {
+	if rec == nil || stepID == "" {
+		return
+	}
+	if err := rec.store.FinishStep(stepID, status, outputPreview, inTok, outTok, cacheRead, errMsg); err != nil {
+		log.Printf("[run] FinishStep failed run=%s step=%s: %v", rec.runID, stepID, err)
+	}
+}
+
+func (rec *runRecorder) saveCheckpoint(state map[string]any) {
+	if rec == nil {
+		return
+	}
+	if err := rec.store.SaveCheckpoint(rec.runID, int(rec.seq.Load()), state); err != nil {
+		log.Printf("[run] SaveCheckpoint failed run=%s: %v", rec.runID, err)
+	}
+}
+
+func (rec *runRecorder) finish(status run.Status, model string, inTok, outTok, cacheRead, cacheWrite int, errMsg string) {
+	if rec == nil {
+		return
+	}
+	cost := llm.EstimateUsageCost(model, llm.Usage{
+		InputTokens:      inTok,
+		OutputTokens:     outTok,
+		CacheReadTokens:  cacheRead,
+		CacheWriteTokens: cacheWrite,
+	})
+	if err := rec.store.FinishRun(rec.runID, status, inTok, outTok, cacheRead, cacheWrite, cost, errMsg); err != nil {
+		log.Printf("[run] FinishRun failed run=%s: %v", rec.runID, err)
+	}
+}
+
+func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) (runErr error) {
 	// P1-02: Pre-flight budget check. When the operator has enabled budget
 	// enforcement and this turn would breach the cap, we abort before doing
 	// any LLM I/O — saves real money and keeps the failure mode obvious.
@@ -473,6 +582,35 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		budgetWarn = bc.WarnInjection
 	}
 
+	// Phase 4: Durable Run/Step/Checkpoint ledger in SQLite.
+	rec := newRunRecorder(r.cfg, userMsg)
+	var (
+		totalInputToks      int
+		totalOutputToks     int
+		totalCacheReadToks  int
+		totalCacheWriteToks int
+		runFinished         bool
+	)
+	if rec != nil {
+		defer func() {
+			if runFinished {
+				return
+			}
+			status := run.StatusFailed
+			errMsg := ""
+			if runErr != nil {
+				errMsg = runErr.Error()
+			}
+			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(runErr, context.Canceled) {
+				status = run.StatusCancelled
+				if errMsg == "" {
+					errMsg = "cancelled"
+				}
+			}
+			rec.finish(status, r.cfg.Model, totalInputToks, totalOutputToks, totalCacheReadToks, totalCacheWriteToks, errMsg)
+		}()
+	}
+
 	// P0.6: Synchronous compaction BEFORE the turn starts.
 	// If this session already crossed the threshold, we run compaction first
 	// and stream start/end events so the user sees "压缩历史上下文中…" rather
@@ -481,7 +619,7 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 	// fires early enough that the next LLM call won't blow the model's
 	// context window.
 	if r.cfg.SessionID != "" && r.cfg.Session != nil {
-		r.maybeCompactSync(ctx, out)
+		r.maybeCompactSync(ctx, out, rec)
 	}
 
 	// Accumulates tool call display records across all iterations for session persistence.
@@ -628,7 +766,6 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 
 	// 3. Agentic loop — call LLM, handle tools, repeat
 	const maxIter = 30
-	var totalInputToks, totalOutputToks, totalCacheReadToks, totalCacheWriteToks int
 	planningContinuations := 0 // track how many auto-continuations we've injected
 	for i := 0; i < maxIter; i++ {
 		// Sanitize history before each API call to catch any orphaned tool_use/tool_result
@@ -651,8 +788,10 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 			Tools:           toolDefs,
 		}
 
+		modelStepID := rec.startStep("model", r.cfg.Model, fmt.Sprintf("iter=%d messages=%d tools=%d", i+1, len(r.history), len(toolDefs)))
 		events, err := r.cfg.LLM.Stream(ctx, req)
 		if err != nil {
+			rec.finishStep(modelStepID, "failed", "", 0, 0, 0, err.Error())
 			return fmt.Errorf("llm stream: %w", err)
 		}
 
@@ -697,6 +836,15 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 			case llm.EventStop:
 				stopReason = ev.StopReason
 			case llm.EventError:
+				totalInputToks += turnInputToks
+				totalOutputToks += turnOutputToks
+				totalCacheReadToks += turnCacheReadToks
+				totalCacheWriteToks += turnCacheWriteToks
+				errMsg := ""
+				if ev.Err != nil {
+					errMsg = ev.Err.Error()
+				}
+				rec.finishStep(modelStepID, "failed", assistantText, turnInputToks, turnOutputToks, turnCacheReadToks, errMsg)
 				return ev.Err
 			}
 		}
@@ -705,6 +853,22 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		totalOutputToks += turnOutputToks
 		totalCacheReadToks += turnCacheReadToks
 		totalCacheWriteToks += turnCacheWriteToks
+		modelOutPreview := assistantText
+		if strings.TrimSpace(modelOutPreview) == "" && len(toolCalls) > 0 {
+			names := make([]string, 0, len(toolCalls))
+			for _, tc := range toolCalls {
+				names = append(names, tc.Name)
+			}
+			modelOutPreview = "tool_calls: " + strings.Join(names, ", ")
+		}
+		rec.finishStep(modelStepID, "succeeded", modelOutPreview, turnInputToks, turnOutputToks, turnCacheReadToks, "")
+		rec.saveCheckpoint(map[string]any{
+			"iteration":  i + 1,
+			"phase":      "post_model",
+			"stopReason": stopReason,
+			"toolCalls":  len(toolCalls),
+			"historyLen": len(r.history) + 1,
+		})
 		if r.cfg.UsageRecorder != nil && (turnInputToks+turnOutputToks+turnCacheReadToks) > 0 {
 			r.cfg.UsageRecorder(turnInputToks+turnCacheReadToks, turnOutputToks, r.cfg.Provider, r.cfg.Model, r.cfg.AgentID, r.cfg.SessionID)
 		}
@@ -782,8 +946,11 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 			if r.cfg.Session != nil {
 				tokenEstimate = r.cfg.Session.EstimateTokens(r.cfg.SessionID)
 			}
+			rec.finish(run.StatusSucceeded, r.cfg.Model, totalInputToks, totalOutputToks, totalCacheReadToks, totalCacheWriteToks, "")
+			runFinished = true
 			out <- RunEvent{
 				Type:             "done",
+				RunID:            rec.id(),
 				SessionID:        r.cfg.SessionID,
 				TokenEstimate:    tokenEstimate,
 				InputTokens:      totalInputToks,
@@ -805,12 +972,18 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 		}
 
 		// 5. Execute tools and append results
-		toolResults, toolRecords := r.executeTools(ctx, toolCalls, out)
+		toolResults, toolRecords := r.executeTools(ctx, toolCalls, out, rec)
 		allToolCallRecords = append(allToolCallRecords, toolRecords...)
 		toolResultContent, _ := json.Marshal(toolResults)
 		r.history = append(r.history, llm.ChatMessage{
 			Role:    "user",
 			Content: toolResultContent,
+		})
+		rec.saveCheckpoint(map[string]any{
+			"iteration":     i + 1,
+			"phase":         "post_tools",
+			"toolsExecuted": len(toolCalls),
+			"historyLen":    len(r.history),
 		})
 
 		// Persist intermediate tool turns to session history so the LLM gets full context
@@ -829,7 +1002,7 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 
 // executeTools runs all tool calls in parallel and returns results + display records.
 // Results are returned in the original call order (required by Anthropic API).
-func (r *Runner) executeTools(ctx context.Context, calls []llm.ToolCall, out chan<- RunEvent) ([]map[string]any, []session.ToolCallRecord) {
+func (r *Runner) executeTools(ctx context.Context, calls []llm.ToolCall, out chan<- RunEvent, rec *runRecorder) ([]map[string]any, []session.ToolCallRecord) {
 	type slot struct {
 		result string
 		record session.ToolCallRecord
@@ -840,6 +1013,7 @@ func (r *Runner) executeTools(ctx context.Context, calls []llm.ToolCall, out cha
 		wg.Add(1)
 		go func(i int, tc llm.ToolCall) {
 			defer wg.Done()
+			stepID := rec.startStep("tool", tc.Name, string(tc.Input))
 			start := time.Now()
 			result, err := r.cfg.Tools.Execute(ctx, tc.Name, tc.Input)
 			dur := time.Since(start)
@@ -853,6 +1027,13 @@ func (r *Runner) executeTools(ctx context.Context, calls []llm.ToolCall, out cha
 					result = fmt.Sprintf("ERROR: %v", err)
 				}
 			}
+			stepStatus := "succeeded"
+			stepErr := ""
+			if origErr != nil {
+				stepStatus = "failed"
+				stepErr = origErr.Error()
+			}
+			rec.finishStep(stepID, stepStatus, result, 0, 0, 0, stepErr)
 			inputStr := string(tc.Input)
 			if len(inputStr) > 500 {
 				inputStr = inputStr[:500] + "…"
@@ -1008,7 +1189,7 @@ func inferReasoningEffort(explicit, userMsg string) string {
 	return ""
 }
 
-func (r *Runner) maybeCompactSync(ctx context.Context, out chan<- RunEvent) {
+func (r *Runner) maybeCompactSync(ctx context.Context, out chan<- RunEvent, rec *runRecorder) {
 	if r.cfg.Session == nil || r.cfg.SessionID == "" {
 		return
 	}
@@ -1021,6 +1202,8 @@ func (r *Runner) maybeCompactSync(ctx context.Context, out chan<- RunEvent) {
 		return
 	}
 
+	stepID := rec.startStep("compaction", "session.compact", fmt.Sprintf("tokens_before=%d", tokensBefore))
+
 	// Emit start event so the UI can show a spinner / banner.
 	select {
 	case out <- RunEvent{
@@ -1028,6 +1211,7 @@ func (r *Runner) maybeCompactSync(ctx context.Context, out chan<- RunEvent) {
 		CompactionTokensBefore: tokensBefore,
 	}:
 	case <-ctx.Done():
+		rec.finishStep(stepID, "failed", "", 0, 0, 0, ctx.Err().Error())
 		return
 	}
 
@@ -1045,6 +1229,9 @@ func (r *Runner) maybeCompactSync(ctx context.Context, out chan<- RunEvent) {
 	if err != nil {
 		// Surface error but don't abort turn; uncompacted history still usable.
 		endEv.Text = err.Error()
+		rec.finishStep(stepID, "failed", fmt.Sprintf("tokens_after=%d", tokensAfter), 0, 0, 0, err.Error())
+	} else {
+		rec.finishStep(stepID, "succeeded", fmt.Sprintf("tokens_after=%d", tokensAfter), 0, 0, 0, "")
 	}
 	select {
 	case out <- endEv:

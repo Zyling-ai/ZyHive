@@ -67,11 +67,16 @@ jobs:
           ./pkg/artifact
           ./pkg/config
           ./pkg/cron
+          ./pkg/llm
+          ./pkg/mcp
           ./pkg/network
           ./pkg/persist
           ./pkg/project
+          ./pkg/run
+          ./pkg/runner
           ./pkg/safefs
           ./pkg/session
+          ./pkg/skill
           ./pkg/tools
 
   lint-go:

@@ -21,6 +21,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/agent"
 	"github.com/Zyling-ai/zyhive/pkg/config"
 	"github.com/Zyling-ai/zyhive/pkg/mcp"
+	"github.com/Zyling-ai/zyhive/pkg/run"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
 	"github.com/Zyling-ai/zyhive/pkg/tools"
 	"github.com/gin-gonic/gin"
@@ -111,7 +112,7 @@ func (h *mcpHandler) buildZyHiveMCPServer() *mcp.Server {
 				return "", fmt.Errorf("agent %q not found", p.AgentID)
 			}
 			if p.Async && h.subagentMgr != nil {
-				taskID, err := h.subagentMgr.Spawn(subagent.SpawnOpts{
+				task, err := h.subagentMgr.Spawn(subagent.SpawnOpts{
 					AgentID: p.AgentID,
 					Task:    p.Task,
 					Label:   "mcp-dispatch",
@@ -119,13 +120,13 @@ func (h *mcpHandler) buildZyHiveMCPServer() *mcp.Server {
 				if err != nil {
 					return "", err
 				}
-				data, _ := json.Marshal(map[string]any{"taskId": taskID, "status": "queued", "agentId": p.AgentID})
+				data, _ := json.Marshal(map[string]any{"taskId": task.ID, "status": "queued", "agentId": p.AgentID})
 				return string(data), nil
 			}
 			if h.pool == nil {
 				return "", fmt.Errorf("agent runner pool unavailable")
 			}
-			return h.pool.Run(ctx, p.AgentID, p.Task)
+			return h.pool.RunWithSource(ctx, p.AgentID, p.Task, "mcp")
 		},
 	})
 
@@ -206,6 +207,49 @@ func (h *mcpHandler) buildZyHiveMCPServer() *mcp.Server {
 				return "", err
 			}
 			data, _ := json.Marshal(map[string]any{"ok": true, "id": p.ID, "approved": p.Approved})
+			return string(data), nil
+		},
+	})
+
+	srv.RegisterTool(mcp.ServerTool{
+		Tool: mcp.Tool{
+			Name:        "zyhive_list_runs",
+			Description: "List recent durable agent Runs with token usage, prompt cache hit rate, cost, and execution status.",
+			InputSchema: json.RawMessage(`{
+				"type":"object",
+				"properties":{
+					"agentId":{"type":"string","description":"Optional filter by agent ID"},
+					"status":{"type":"string","description":"Optional filter by status (succeeded|failed|interrupted|running)"},
+					"limit":{"type":"integer","description":"Max runs to return (default 20)"}
+				}
+			}`),
+		},
+		Handler: func(_ context.Context, args json.RawMessage) (string, error) {
+			var store *run.Store
+			if h.pool != nil {
+				store = h.pool.RunStore()
+			}
+			if store == nil {
+				return `{"runs":[],"stats":{}}`, nil
+			}
+			var p struct {
+				AgentID string `json:"agentId"`
+				Status  string `json:"status"`
+				Limit   int    `json:"limit"`
+			}
+			_ = json.Unmarshal(args, &p)
+			if p.Limit <= 0 {
+				p.Limit = 20
+			}
+			runs, stats, err := store.ListRuns(run.ListFilter{
+				AgentID: p.AgentID,
+				Status:  p.Status,
+				Limit:   p.Limit,
+			})
+			if err != nil {
+				return "", err
+			}
+			data, _ := json.MarshalIndent(map[string]any{"runs": runs, "stats": stats}, "", "  ")
 			return string(data), nil
 		},
 	})

@@ -13,8 +13,9 @@ Labs 收录已有实验实现、但尚未进入稳定产品承诺的能力。当
 
 ## 当前 Labs
 
-- [aiteam 自治经济实验](aiteam.md)：钱包、汇率、预算护栏、评分、工资、收益、弱沙箱、提示注入防护和实验总览。
-- SkillOpt：当前边界见 `docs/user-guide/skills-and-skillopt.md`；`docs/archive/designs/skillopt-design.md` 是设计参考，不是稳定承诺。
+- **Goals 高级体验**：甘特缩放、模型规划助手和检查编排（基础 Goal/里程碑 CRUD 为 Stable）。
+
+> 注：历史实验模块 `aiteam`（自治经济）、`SkillOpt`（自动进化）和 `ACP` 已在架构收敛中彻底移除，不再保留代码或实验路由。
 
 ## 从 Labs 转为 Stable
 

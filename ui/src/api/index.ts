@@ -964,4 +964,91 @@ export const usageApi = {
   records: (params: Record<string, any>) => api.get('/usage/records', { params }),
 }
 
+// ── Durable Runs & OTel Trace (Phase 4) ──────────────────────────────────────
+
+export interface DurableRun {
+  id: string
+  agentId: string
+  sessionId?: string
+  source: string
+  provider?: string
+  model?: string
+  prompt: string
+  status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'interrupted' | 'cancelled'
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  costUsd: number
+  error?: string
+  startedAt: number
+  finishedAt: number
+  durationMs: number
+}
+
+export interface RunStep {
+  id: string
+  runId: string
+  seq: number
+  kind: 'model' | 'tool' | 'approval' | 'compaction' | string
+  name: string
+  status: string
+  inputPreview?: string
+  outputPreview?: string
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  error?: string
+  startedAt: number
+  finishedAt: number
+  durationMs: number
+}
+
+export interface RunCheckpoint {
+  runId: string
+  stepSeq: number
+  stateJson: string
+  updatedAt: number
+}
+
+export interface RunDetail {
+  run: DurableRun
+  steps: RunStep[]
+  checkpoint?: RunCheckpoint
+}
+
+export interface RunSummaryStats {
+  totalRuns: number
+  succeeded: number
+  failed: number
+  interrupted: number
+  running: number
+  totalCostUsd: number
+  totalInputTokens: number
+  totalOutputTokens: number
+  totalCacheReadTokens: number
+  cacheHitRate: number
+  avgDurationMs: number
+}
+
+export interface OTelSpan {
+  traceId: string
+  spanId: string
+  parentSpanId?: string
+  name: string
+  kind: string
+  startTimeUnixNano: number
+  endTimeUnixNano: number
+  status: string
+  attributes?: Record<string, any>
+}
+
+export const runsApi = {
+  list: (params?: { agentId?: string; sessionId?: string; status?: string; limit?: number }) =>
+    api.get<{ runs: DurableRun[]; stats: RunSummaryStats }>('/runs', { params }),
+  get: (id: string) => api.get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
+  trace: (id: string) => api.get<{ runId: string; traceId: string; spans: OTelSpan[] }>(`/runs/${encodeURIComponent(id)}/trace`),
+  retry: (id: string) => api.post<{ ok: boolean; taskId: string; agentId: string; retriedFrom: string }>(`/runs/${encodeURIComponent(id)}/retry`),
+}
+
 export default api
