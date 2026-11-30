@@ -3,11 +3,11 @@
 > 自托管的 AI 团队操作系统：以团队为核心，把 AI Agent 组织为有身份、记忆、工具、工作区和协作关系的成员。
 
 [![CI](https://github.com/Zyling-ai/ZyHive/actions/workflows/ci.yml/badge.svg)](https://github.com/Zyling-ai/ZyHive/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-26.8.2v1-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-26.12.1v1-brightgreen.svg)](CHANGELOG.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Go 1.25+](https://img.shields.io/badge/Go-1.25+-00ADD8.svg)](go.mod)
 
-当前事实基线是 `26.8.2v1`。ZyHive 面向个人、小团队和可控环境中的单机自托管部署；它不是多租户 SaaS、企业级高可用平台或关键业务连续性方案。完整能力状态与边界见[功能状态](docs/reference/feature-status.md)。
+当前事实基线是 `26.12.1v1`。ZyHive 面向个人、小团队和可控环境中的单机自托管部署；它不是多租户 SaaS、企业级高可用平台或关键业务连续性方案。完整能力状态与边界见[功能状态](docs/reference/feature-status.md)。
 
 ## 快速开始
 
@@ -42,7 +42,7 @@ curl -fsSL https://install.zyling.ai/install | bash
 
 正式发布采用 Draft-first 门禁：四个平台的安装与更新验证、备份恢复、健康回滚、SBOM、签名、构建来源和可复现构建全部通过后才公开。安装器默认校验同源 `SHA256SUMS`；如本机已安装 `cosign`，可下载脚本后使用 `--verify-signature` 开启失败即停止的发布者身份验证，详见[安装说明](docs/getting-started/installation.md#严格签名验证可选)。
 
-`26.8.2v1` 仍接受若干明确风险，包括单机架构、非高可用、管理员 Token 模式和部分功能依赖第三方服务。详见[Accepted Risk](docs/reference/feature-status.md)。
+`26.12.1v1` 仍接受若干明确风险，包括单机架构、非高可用、管理员 Token 模式和部分功能依赖第三方服务。详见[Accepted Risk](docs/reference/feature-status.md)。
 
 ## 开发
 
