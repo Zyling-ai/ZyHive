@@ -5,7 +5,6 @@ func init() {
 	registerRegistry("provider", "/api/providers", "Provider API Key 注册表", "PUT")
 	registerRegistry("channel", "/api/channels", "全局渠道注册表", "PATCH")
 	registerRegistry("tool", "/api/tools", "工具能力注册表", "PATCH")
-	registerRegistry("acp", "/api/acp", "ACP 编程代理注册表", "PATCH")
 }
 
 func registerRegistry(name, base, summary, updateMethod string) {

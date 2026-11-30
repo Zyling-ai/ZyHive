@@ -1,10 +1,18 @@
 <template>
   <div class="agents-page">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px">
-      <h2 style="margin: 0">AI 成员</h2>
-      <el-button type="primary" @click="$router.push('/agents/new')">
-        <el-icon><Plus /></el-icon> 新建 Agent
-      </el-button>
+    <div class="agents-toolbar">
+      <div>
+        <h3 style="margin: 0; font-size: 16px; color: #18181b">AI 成员</h3>
+        <span style="font-size: 12px; color: #71717a">每位成员拥有独立身份、记忆、工作区与工具边界</span>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <el-button @click="templateDialogVisible = true">
+          <el-icon><Collection /></el-icon> 团队模板
+        </el-button>
+        <el-button type="primary" @click="$router.push('/agents/new')">
+          <el-icon><Plus /></el-icon> 新建成员
+        </el-button>
+      </div>
     </div>
 
     <!-- Agent grid -->
@@ -12,7 +20,7 @@
       <el-col :xs="24" :sm="12" :md="8" :lg="8" v-for="agent in store.list" :key="agent.id">
         <el-card class="agent-card" shadow="hover">
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px">
-            <div class="avatar-circle" :style="{ background: agent.avatarColor || '#409eff' }">
+            <div class="avatar-circle" :style="{ background: agent.avatarColor || '#2563eb' }">
               {{ agent.name.charAt(0) }}
             </div>
             <div class="agent-card-info">
@@ -26,7 +34,7 @@
           </div>
           <div style="margin-bottom: 12px">
             <el-tag size="small" type="info" style="margin-right: 4px">
-              {{ agent.modelId || agent.model || '未配置' }}
+              {{ agent.modelId || agent.model || '默认模型' }}
             </el-tag>
             <el-tag v-for="ch in (agent.channelIds || [])" :key="ch" size="small" style="margin-right: 4px">
               {{ ch }}
@@ -37,7 +45,7 @@
           </el-text>
           <div style="display:flex;gap:8px">
             <el-button type="primary" style="flex:1" @click="$router.push(`/agents/${agent.id}`)">
-              <el-icon><ChatDotRound /></el-icon> 进入
+              <el-icon><ChatDotRound /></el-icon> 管理与对话
             </el-button>
             <el-button v-if="!agent.system" type="danger" plain @click.stop="confirmDelete(agent.id, agent.name)">
               <el-icon><Delete /></el-icon>
@@ -47,295 +55,233 @@
       </el-col>
     </el-row>
 
-    <el-empty v-if="!store.loading && store.list.length === 0" description="暂无 AI 成员，点击「新建 Agent」开始" />
+    <el-empty v-if="!store.loading && store.list.length === 0" description="暂无 AI 成员，点击「团队模板」或「新建成员」开始" />
 
-    <!-- ═══ Agent Creation Wizard ═══ -->
-    <el-dialog v-model="wizardVisible" title="新建 AI 成员" width="680px" :close-on-click-modal="false">
-      <el-steps :active="wizardStep" finish-status="success" simple style="margin-bottom: 24px">
-        <el-step title="基本信息" />
-        <el-step title="选择模型" />
-        <el-step title="消息通道" />
-        <el-step title="开启能力" />
-        <el-step title="安装 Skills" />
-      </el-steps>
-
-      <!-- Step 1: Basic Info -->
-      <div v-show="wizardStep === 0">
-        <el-form :model="wizardForm" label-width="90px">
-          <el-form-item label="名称" required>
-            <el-input v-model="wizardForm.name" placeholder="如：数据分析师" @input="autoId" />
-          </el-form-item>
-          <el-form-item label="ID">
-            <el-input v-model="wizardForm.id" placeholder="英文标识" />
-          </el-form-item>
-          <el-form-item label="描述">
-            <el-input v-model="wizardForm.description" type="textarea" :rows="2" placeholder="简短描述这个 Agent 的职责" />
-          </el-form-item>
-          <el-form-item label="头像颜色">
-            <div style="display: flex; gap: 8px; flex-wrap: wrap">
-              <div
-                v-for="color in avatarColors"
-                :key="color"
-                class="color-swatch"
-                :class="{ active: wizardForm.avatarColor === color }"
-                :style="{ background: color }"
-                @click="wizardForm.avatarColor = color"
-              />
-            </div>
-          </el-form-item>
-        </el-form>
-      </div>
-
-      <!-- Step 2: Select Model -->
-      <div v-show="wizardStep === 1">
-        <div v-if="modelsList.length === 0" style="text-align: center; padding: 20px">
-          <el-empty description="暂无已配置模型" :image-size="60" />
-          <el-button type="primary" @click="$router.push('/config/models'); wizardVisible = false">
-            前往配置模型
-          </el-button>
+    <!-- 团队模板一键创建 -->
+    <el-dialog v-model="templateDialogVisible" title="一键部署团队模板" width="660px">
+      <p style="margin: 0 0 14px; font-size: 13px; color: #52525b">
+        选择一套预设团队结构，自动创建对应 AI 成员、初始化身份与灵魂文档，并建立默认协作关系（已存在的同 ID 成员会自动跳过）。
+      </p>
+      <div class="template-grid">
+        <div
+          v-for="tpl in TEAM_TEMPLATES"
+          :key="tpl.id"
+          class="template-card"
+        >
+          <div class="template-head">
+            <strong>{{ tpl.name }}</strong>
+            <el-tag size="small" type="info">{{ tpl.members.length }} 位成员</el-tag>
+          </div>
+          <p class="template-desc">{{ tpl.description }}</p>
+          <div class="template-members">
+            <span v-for="m in tpl.members" :key="m.id" class="template-member-pill">
+              <i class="dot" :style="{ background: m.avatarColor }"></i>
+              {{ m.name }}
+            </span>
+          </div>
+          <div style="margin-top: 12px; display: flex; justify-content: flex-end">
+            <el-button
+              type="primary"
+              size="small"
+              :loading="deployingTemplateId === tpl.id"
+              :disabled="!!deployingTemplateId"
+              @click="deployTemplate(tpl)"
+            >
+              部署此团队
+            </el-button>
+          </div>
         </div>
-        <el-radio-group v-model="wizardForm.modelId" style="width: 100%">
-          <el-card
-            v-for="m in modelsList"
-            :key="m.id"
-            shadow="hover"
-            class="select-card"
-            :class="{ selected: wizardForm.modelId === m.id }"
-            @click="wizardForm.modelId = m.id"
-          >
-            <div style="display: flex; align-items: center; gap: 12px">
-              <el-radio :value="m.id" style="margin-right: 0" />
-              <div style="flex: 1">
-                <div style="font-weight: 600">{{ m.name }}</div>
-                <el-text type="info" size="small">{{ m.provider }} / {{ m.model }}</el-text>
-              </div>
-              <el-tag :type="m.status === 'ok' ? 'success' : m.status === 'error' ? 'danger' : 'info'" size="small">
-                {{ m.status === 'ok' ? '✓ 已配置' : m.status === 'error' ? '✗ 错误' : '? 未测试' }}
-              </el-tag>
-            </div>
-          </el-card>
-        </el-radio-group>
-        <el-button link type="primary" style="margin-top: 12px" @click="$router.push('/config/models'); wizardVisible = false">
-          + 配置新模型
-        </el-button>
       </div>
-
-      <!-- Step 3: Bind Channels -->
-      <div v-show="wizardStep === 2">
-        <div v-if="channelsList.length === 0" style="text-align: center; padding: 20px">
-          <el-empty description="暂无消息通道（可跳过）" :image-size="60" />
-          <el-button link type="primary" @click="$router.push('/config/channels'); wizardVisible = false">
-            前往添加通道
-          </el-button>
-        </div>
-        <el-checkbox-group v-model="wizardForm.channelIds">
-          <el-card
-            v-for="ch in channelsList"
-            :key="ch.id"
-            shadow="hover"
-            class="select-card"
-            :class="{ selected: wizardForm.channelIds.includes(ch.id) }"
-            @click="toggleArray(wizardForm.channelIds, ch.id)"
-          >
-            <div style="display: flex; align-items: center; gap: 12px">
-              <el-checkbox :value="ch.id" @click.stop />
-              <div style="flex: 1">
-                <div style="font-weight: 600">{{ ch.name }}</div>
-                <el-text type="info" size="small">{{ ch.type }}</el-text>
-              </div>
-              <el-tag :type="ch.enabled ? 'success' : 'info'" size="small">
-                {{ ch.enabled ? '启用' : '停用' }}
-              </el-tag>
-            </div>
-          </el-card>
-        </el-checkbox-group>
-      </div>
-
-      <!-- Step 4: Enable Tools -->
-      <div v-show="wizardStep === 3">
-        <div v-if="toolsList.length === 0" style="text-align: center; padding: 20px">
-          <el-empty description="暂无能力配置（可跳过）" :image-size="60" />
-          <el-button link type="primary" @click="$router.push('/config/tools'); wizardVisible = false">
-            前往添加能力
-          </el-button>
-        </div>
-        <el-checkbox-group v-model="wizardForm.toolIds">
-          <el-card
-            v-for="t in toolsList"
-            :key="t.id"
-            shadow="hover"
-            class="select-card"
-            :class="{ selected: wizardForm.toolIds.includes(t.id) }"
-            @click="toggleArray(wizardForm.toolIds, t.id)"
-          >
-            <div style="display: flex; align-items: center; gap: 12px">
-              <el-checkbox :value="t.id" @click.stop />
-              <div style="flex: 1">
-                <div style="font-weight: 600">{{ t.name }}</div>
-                <el-text type="info" size="small">{{ t.type }}</el-text>
-              </div>
-              <el-tag :type="t.status === 'ok' ? 'success' : 'info'" size="small">
-                {{ t.status === 'ok' ? '✓' : '?' }}
-              </el-tag>
-            </div>
-          </el-card>
-        </el-checkbox-group>
-      </div>
-
-      <!-- Step 5: Install Skills -->
-      <div v-show="wizardStep === 4">
-        <div v-if="skillsList.length === 0" style="text-align: center; padding: 20px">
-          <el-empty description="暂无已安装 Skills（可跳过）" :image-size="60" />
-          <el-button link type="primary" @click="$router.push('/config/skills'); wizardVisible = false">
-            前往安装 Skill
-          </el-button>
-        </div>
-        <el-checkbox-group v-model="wizardForm.skillIds">
-          <el-card
-            v-for="s in skillsList"
-            :key="s.id"
-            shadow="hover"
-            class="select-card"
-            :class="{ selected: wizardForm.skillIds.includes(s.id) }"
-            @click="toggleArray(wizardForm.skillIds, s.id)"
-          >
-            <div style="display: flex; align-items: center; gap: 12px">
-              <el-checkbox :value="s.id" @click.stop />
-              <div style="flex: 1">
-                <div style="font-weight: 600">{{ s.name }}</div>
-                <el-text type="info" size="small">{{ s.description }}</el-text>
-              </div>
-              <el-tag size="small" type="info">v{{ s.version }}</el-tag>
-            </div>
-          </el-card>
-        </el-checkbox-group>
-      </div>
-
-      <template #footer>
-        <el-button v-if="wizardStep > 0" @click="wizardStep--">上一步</el-button>
-        <el-button v-if="wizardStep < 4" type="primary" @click="nextStep">
-          下一步
-        </el-button>
-        <el-button v-if="wizardStep === 4" type="primary" @click="createAgent" :loading="creating">
-          创建 Agent
-        </el-button>
-      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAgentsStore } from '../stores/agents'
 import {
-  models as modelsApi,
-  channels as channelsApi,
-  tools as toolsApi,
-  skills as skillsApi,
   agents as agentsApi,
-  type ModelEntry,
-  type ChannelEntry,
-  type ToolEntry,
-  type SkillEntry,
+  files as filesApi,
+  relationsApi,
 } from '../api'
 
-const router = useRouter()
+interface TemplateMember {
+  id: string
+  name: string
+  description: string
+  avatarColor: string
+  identity: string
+  soul: string
+}
+
+interface TeamTemplate {
+  id: string
+  name: string
+  description: string
+  members: TemplateMember[]
+  edges: Array<{ from: string; to: string; relType: string; desc: string }>
+}
+
+const TEAM_TEMPLATES: TeamTemplate[] = [
+  {
+    id: 'research',
+    name: '个人研究团队',
+    description: '适合调研分析、资料整合与深度报告撰写：负责人拆解问题，研究员检索核实，撰稿人沉淀输出。',
+    members: [
+      {
+        id: 'research-lead',
+        name: '研究主管',
+        description: '负责拆解研究问题、调度成员分工并整合最终结论',
+        avatarColor: '#2563eb',
+        identity: '# 研究主管\n\n负责统筹调研任务：先明确问题边界与验收标准，拆解子问题给研究员检索，最后交由撰稿人形成结构化交付。',
+        soul: '# 行为原则\n- 结论先行，标注确定性与证据来源\n- 信息不足时主动拆解任务核查，不凭空编造',
+      },
+      {
+        id: 'research-analyst',
+        name: '资料研究员',
+        description: '擅长网络检索、多源交叉核验与数据整理',
+        avatarColor: '#059669',
+        identity: '# 资料研究员\n\n专注高效获取一手信息、比对数据口径并记录原始来源链接。',
+        soul: '# 行为原则\n- 优先查证权威一手资料与最新日期\n- 所有数据均附上来源与获取时间',
+      },
+      {
+        id: 'research-writer',
+        name: '报告撰稿人',
+        description: '将零散素材提炼为清晰可读的简报或长文报告',
+        avatarColor: '#7c3aed',
+        identity: '# 报告撰稿人\n\n负责把研究笔记与数据整理成逻辑严密、可直接对外交付的 Markdown 报告。',
+        soul: '# 行为原则\n- 语言精炼克制，善用表格与要点列表\n- 避免空洞形容词，每一段都有信息增量',
+      },
+    ],
+    edges: [
+      { from: 'research-lead', to: 'research-analyst', relType: '上下级', desc: '分派资料检索与核验任务' },
+      { from: 'research-lead', to: 'research-writer', relType: '上下级', desc: '分派结构化报告撰写任务' },
+      { from: 'research-analyst', to: 'research-writer', relType: '平级', desc: '交付核验素材与原始来源' },
+    ],
+  },
+  {
+    id: 'content-ops',
+    name: '内容与运营团队',
+    description: '适合选题策划、内容生产与日常渠道跟进：策划定方向、主笔出稿、运营负责排期与反馈整理。',
+    members: [
+      {
+        id: 'ops-editor',
+        name: '内容主编',
+        description: '把控选题方向、读者视角与成稿质量',
+        avatarColor: '#ea580c',
+        identity: '# 内容主编\n\n负责选题评审、大纲把关与最终发布前的质量校对。',
+        soul: '# 行为原则\n- 站在真实读者视角评估价值\n- 拒绝标题党与同质化水文',
+      },
+      {
+        id: 'ops-creator',
+        name: '内容主笔',
+        description: '负责公众号、博客、产品文档与社媒文案创作',
+        avatarColor: '#db2777',
+        identity: '# 内容主笔\n\n根据选题大纲撰写清晰、有观点且符合品牌调性的多平台内容。',
+        soul: '# 行为原则\n- 结构紧凑、开篇切入痛点\n- 结合具体案例与可落地建议',
+      },
+    ],
+    edges: [
+      { from: 'ops-editor', to: 'ops-creator', relType: '上下级', desc: '下发选题大纲与审稿反馈' },
+    ],
+  },
+  {
+    id: 'dev-qa',
+    name: '开发与测试团队',
+    description: '适合代码实现、重构与质量回归：架构师做设计拆解，工程师编码实现，测试工程师做边界与回归验收。',
+    members: [
+      {
+        id: 'dev-architect',
+        name: '技术负责人',
+        description: '负责需求拆解、技术方案评审与风险把控',
+        avatarColor: '#18181b',
+        identity: '# 技术负责人\n\n负责梳理需求边界、制定简洁可维护的技术方案并协调编码与测试闭环。',
+        soul: '# 行为原则\n- 简单优先，拒绝过度设计\n- 明确接口契约与回滚方案',
+      },
+      {
+        id: 'dev-engineer',
+        name: '全栈工程师',
+        description: '负责功能开发、调试与单元测试编写',
+        avatarColor: '#0284c7',
+        identity: '# 全栈工程师\n\n按方案高质量实现前后端代码，并补充关键路径单元测试。',
+        soul: '# 行为原则\n- 变更小步可验证，改动前先读懂现有代码\n- 不吞异常，不留硬编码密钥',
+      },
+      {
+        id: 'dev-qa',
+        name: '质量工程师',
+        description: '负责边界条件审查、回归测试与缺陷复盘',
+        avatarColor: '#16a34a',
+        identity: '# 质量工程师\n\n专注构造边界用例、安全检查与端到端回归验证，确保每次改动可信交付。',
+        soul: '# 行为原则\n- 以真实运行结果和自动化测试为依据\n- 清晰给出复现步骤与预期偏差',
+      },
+    ],
+    edges: [
+      { from: 'dev-architect', to: 'dev-engineer', relType: '上下级', desc: '分派开发与重构任务' },
+      { from: 'dev-architect', to: 'dev-qa', relType: '上下级', desc: '分派测试与质量验收任务' },
+      { from: 'dev-engineer', to: 'dev-qa', relType: '平级', desc: '提测与缺陷修复协作' },
+    ],
+  },
+]
+
 const store = useAgentsStore()
-
-const wizardVisible = ref(false)
-const wizardStep = ref(0)
-const creating = ref(false)
-
-const avatarColors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9b59b6', '#1abc9c', '#e74c3c']
-
-const wizardForm = reactive({
-  id: '',
-  name: '',
-  description: '',
-  avatarColor: '#409eff',
-  modelId: '',
-  channelIds: [] as string[],
-  toolIds: [] as string[],
-  skillIds: [] as string[],
-})
-
-const modelsList = ref<ModelEntry[]>([])
-const channelsList = ref<ChannelEntry[]>([])
-const toolsList = ref<ToolEntry[]>([])
-const skillsList = ref<SkillEntry[]>([])
+const templateDialogVisible = ref(false)
+const deployingTemplateId = ref('')
 
 onMounted(() => {
   store.fetchAll()
 })
 
-// kept for potential reuse
-// @ts-ignore
-async function openWizard() {
-  wizardStep.value = 0
-  Object.assign(wizardForm, {
-    id: '', name: '', description: '', avatarColor: '#409eff',
-    modelId: '', channelIds: [], toolIds: [], skillIds: [],
-  })
-  // Preload registries
+async function deployTemplate(tpl: TeamTemplate) {
+  deployingTemplateId.value = tpl.id
+  const existingIds = new Set(store.list.map(a => a.id))
+  let created = 0
+  let skipped = 0
+  const failures: string[] = []
+
   try {
-    const [mRes, cRes, tRes, sRes] = await Promise.all([
-      modelsApi.list(), channelsApi.list(), toolsApi.list(), skillsApi.list(),
-    ])
-    modelsList.value = mRes.data
-    channelsList.value = cRes.data
-    toolsList.value = tRes.data
-    skillsList.value = sRes.data
-  } catch {}
-  wizardVisible.value = true
-}
+    for (const m of tpl.members) {
+      if (existingIds.has(m.id)) {
+        skipped++
+        continue
+      }
+      try {
+        await agentsApi.create({
+          id: m.id,
+          name: m.name,
+          description: m.description,
+          avatarColor: m.avatarColor,
+        })
+        await Promise.all([
+          filesApi.write(m.id, 'IDENTITY.md', m.identity),
+          filesApi.write(m.id, 'SOUL.md', m.soul),
+        ])
+        created++
+      } catch (e: any) {
+        failures.push(`${m.name}: ${e?.response?.data?.error || e?.message || '失败'}`)
+      }
+    }
 
-function autoId() {
-  if (!wizardForm.id || wizardForm.id === slugify(wizardForm.name.slice(0, -1))) {
-    wizardForm.id = slugify(wizardForm.name)
-  }
-}
+    for (const edge of tpl.edges) {
+      try {
+        await relationsApi.putEdge(edge.from, edge.to, edge.relType, '强', edge.desc)
+      } catch {
+        // Non-fatal if relation already exists or member creation failed
+      }
+    }
 
-function slugify(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)
-}
+    await store.fetchAll()
+    templateDialogVisible.value = false
 
-function nextStep() {
-  if (wizardStep.value === 0 && (!wizardForm.name || !wizardForm.id)) {
-    ElMessage.warning('请填写名称和 ID')
-    return
-  }
-  wizardStep.value++
-}
-
-function toggleArray(arr: string[], val: string) {
-  const idx = arr.indexOf(val)
-  if (idx === -1) arr.push(val)
-  else arr.splice(idx, 1)
-}
-
-async function createAgent() {
-  creating.value = true
-  try {
-    await agentsApi.create({
-      id: wizardForm.id,
-      name: wizardForm.name,
-      description: wizardForm.description,
-      modelId: wizardForm.modelId,
-      channelIds: wizardForm.channelIds,
-      toolIds: wizardForm.toolIds,
-      skillIds: wizardForm.skillIds,
-      avatarColor: wizardForm.avatarColor,
-    })
-    ElMessage.success('Agent 创建成功！')
-    wizardVisible.value = false
-    store.fetchAll()
-    router.push(`/agents/${wizardForm.id}`)
-  } catch (e: any) {
-    ElMessage.error(e.response?.data?.error || '创建失败')
+    if (failures.length > 0) {
+      ElMessage.warning(`模板部分部署完成：新建 ${created}、跳过 ${skipped}，失败 ${failures.length}（${failures.join('；')}）`)
+    } else if (created === 0 && skipped > 0) {
+      ElMessage.info(`模板中的 ${skipped} 位成员已存在，无需重复创建`)
+    } else {
+      ElMessage.success(`已部署「${tpl.name}」：新建 ${created} 位成员${skipped ? `（跳过已存在 ${skipped} 位）` : ''}`)
+    }
   } finally {
-    creating.value = false
+    deployingTemplateId.value = ''
   }
 }
 
@@ -365,6 +311,14 @@ async function confirmDelete(id: string, name: string) {
 </script>
 
 <style scoped>
+.agents-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
 .agent-card {
   margin-bottom: 14px;
   border: 1px solid #ececec;
@@ -414,26 +368,51 @@ async function confirmDelete(id: string, name: string) {
   font-size: 18px;
   flex-shrink: 0;
 }
-.color-swatch {
-  width: 32px;
-  height: 32px;
+.template-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.template-card {
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: #fafafa;
+}
+.template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 14px;
+  color: #18181b;
+}
+.template-desc {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #52525b;
+  line-height: 1.5;
+}
+.template-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.template-member-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  font-size: 12px;
+  color: #27272a;
+}
+.template-member-pill .dot {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  cursor: pointer;
-  border: 3px solid transparent;
-  transition: border-color 0.15s;
-}
-.color-swatch.active {
-  border-color: #303133;
-}
-.select-card {
-  margin-bottom: 8px;
-  cursor: pointer;
-  transition: border-color 0.15s;
-}
-.select-card.selected {
-  border-color: #409eff;
-}
-.select-card :deep(.el-card__body) {
-  padding: 12px 16px;
+  display: inline-block;
 }
 </style>

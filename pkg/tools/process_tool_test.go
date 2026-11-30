@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Zyling-ai/zyhive/pkg/config"
 )
 
 func resetBackgroundProcesses(t *testing.T) {
@@ -200,58 +198,5 @@ func TestCappedBufferBoundsOutput(t *testing.T) {
 	}
 	if !strings.Contains(output, "output truncated") {
 		t.Fatal("truncation marker missing")
-	}
-}
-
-func TestACPUsesOwnedProcessStoreAndConfinedWorkDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires sh")
-	}
-	resetBackgroundProcesses(t)
-	t.Setenv("ZYHIVE_TEST_TOKEN", "must-not-leak")
-	workspace := t.TempDir()
-	registry := New(workspace, t.TempDir(), "agent-a")
-	registry.WithSessionID("session-1")
-	registry.WithACPAgents(func() []config.ACPAgentEntry {
-		return []config.ACPAgentEntry{{
-			ID:      "shell",
-			Name:    "Shell ACP",
-			Binary:  "sh",
-			Args:    []string{"-c", `printf '%s:%s:%s' "$ACP_ALLOWED" "$ZYHIVE_TEST_TOKEN" "{{task}}"`},
-			WorkDir: ".",
-			Env:     []string{"ACP_ALLOWED=yes"},
-		}}
-	})
-	result, err := registry.handleACPSpawn(context.Background(), json.RawMessage(`{
-		"acpId":"shell",
-		"task":"hello",
-		"timeout":10
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sessions := backgroundProcesses.list(registry.processOwner())
-	if len(sessions) != 1 || sessions[0].kind != "acp:shell" {
-		t.Fatalf("ACP process not registered with owner: %+v", sessions)
-	}
-	if !strings.Contains(result, sessions[0].id) {
-		t.Fatalf("result missing process id: %s", result)
-	}
-	select {
-	case <-sessions[0].done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("ACP process did not finish")
-	}
-	if got := sessions[0].output(); got != "yes::hello" {
-		t.Fatalf("ACP output=%q", got)
-	}
-
-	_, err = registry.handleACPSpawn(context.Background(), json.RawMessage(`{
-		"acpId":"shell",
-		"task":"blocked",
-		"workDir":"../outside"
-	}`))
-	if err == nil || !strings.Contains(err.Error(), "must stay inside") {
-		t.Fatalf("outside ACP workDir was not blocked: %v", err)
 	}
 }

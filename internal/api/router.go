@@ -25,7 +25,6 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/logging"
 	"github.com/Zyling-ai/zyhive/pkg/project"
 	"github.com/Zyling-ai/zyhive/pkg/session"
-	"github.com/Zyling-ai/zyhive/pkg/skillopt"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
 	"github.com/Zyling-ai/zyhive/pkg/usage"
 	"github.com/gin-gonic/gin"
@@ -50,7 +49,7 @@ type BotControl struct {
 
 // RegisterRoutes mounts all API handlers onto the Gin engine.
 // cfgPath is the active config file path (--config flag value); all writes go there.
-func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agent.Manager, pool *agent.Pool, cronEngine *cron.Engine, uiFS fs.FS, runnerFunc channel.RunnerFunc, botCtrl BotControl, projectMgr *project.Manager, subagentMgr *subagent.Manager, workerPool *session.WorkerPool, usageStore *usage.Store, budgetStore *budget.Store, skilloptMgr *skillopt.Manager) {
+func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agent.Manager, pool *agent.Pool, cronEngine *cron.Engine, uiFS fs.FS, runnerFunc channel.RunnerFunc, botCtrl BotControl, projectMgr *project.Manager, subagentMgr *subagent.Manager, workerPool *session.WorkerPool, usageStore *usage.Store, budgetStore *budget.Store) {
 	configFilePath = cfgPath // wire the active config path for all API handlers
 	rf := runnerFunc
 	r.Use(securityHeadersMiddleware())
@@ -84,15 +83,6 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 	v1 := r.Group("/api")
 	v1.Use(configGuard.middleware)
 	v1.Use(authMiddleware(cfg.Auth.Token))
-
-	// aiteam (autonomous-economy experimental subsystem) — route handlers.
-	// Every handler gates on its own ZYHIVE_EXPERIMENTAL_* flag and returns
-	// 404 when off, so default behaviour is byte-identical to a build
-	// without aiteam compiled in. See pkg/aiteam/flags + internal/api/aiteam_*.
-	//
-	// S4 (PR-003): pass the Pool so handlers can reach the guard. Pool
-	// may be nil during tests; route stubs fall back to 501.
-	registerAITeamRoutes(v1, pool)
 
 	// Update (check + apply)
 	v1.GET("/update/check", updH.Check)
@@ -271,26 +261,6 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 	agents.PATCH("/:id/skills/:skillId", agentSkillH.Update)
 	agents.DELETE("/:id/skills/:skillId", agentSkillH.Delete)
 
-	// SkillOpt — self-evolving skills (predict → oracle → critic → evolve → shadow A/B)
-	if skilloptMgr != nil {
-		soH := newSkillOptHandler(mgr, skilloptMgr, cronEngine)
-		so := agents.Group("/:id/skills/:skillId/skillopt")
-		{
-			so.GET("", soH.Overview)
-			so.PUT("/config", soH.SetConfig)
-			so.POST("/predict", soH.Predict)
-			so.POST("/oracle", soH.Oracle)
-			so.GET("/ledger", soH.Ledger)
-			so.POST("/evolve", soH.Evolve)
-			so.GET("/proposals", soH.Proposals)
-			so.POST("/proposals/:pid/accept", soH.AcceptProposal)
-			so.POST("/proposals/:pid/reject", soH.RejectProposal)
-			so.GET("/versions", soH.Versions)
-			so.POST("/versions/:ver/rollback", soH.Rollback)
-			so.POST("/shadow/promote", soH.PromoteShadow)
-		}
-	}
-
 	// Conversation logs (permanent audit log — admin-only, agent-blind)
 	convH := newConvHandler(mgr, mgr.AgentsDir())
 	agents.GET("/:id/conversations", convH.List)
@@ -328,17 +298,6 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 		cronGroup.POST("/:jobId/run", cronH.Run)
 		cronGroup.GET("/:jobId/runs", cronH.Runs)
 		cronGroup.PUT("/:jobId/enable", cronH.Enable) // re-enable auto-disabled jobs
-	}
-
-	// ACP Agents (external coding CLIs)
-	acpH := &acpHandler{cfg: cfg, pool: pool, cfgPath: cfgPath}
-	acpGroup := v1.Group("/acp")
-	{
-		acpGroup.GET("", acpH.List)
-		acpGroup.POST("", acpH.Create)
-		acpGroup.PATCH("/:id", acpH.Update)
-		acpGroup.DELETE("/:id", acpH.Delete)
-		acpGroup.POST("/:id/test", acpH.Test)
 	}
 
 	// Goals & Planning
@@ -434,16 +393,6 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 	// Public health endpoint — no auth required
 	hzH := &healthzHandler{manager: mgr, cronEngine: cronEngine, cfg: cfg, workerPool: workerPool}
 	r.GET("/healthz", hzH.Handle)
-
-	// P3-S2: aiteam Prometheus metrics endpoint — public, no auth.
-	// Standard Prometheus convention. Empty body when no aiteam flag is on.
-	if pool != nil && pool.AITeamMetrics() != nil {
-		mh := pool.AITeamMetrics()
-		r.GET("/metrics", func(c *gin.Context) {
-			c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-			c.String(http.StatusOK, mh.Format())
-		})
-	}
 
 	// Public readiness probe — no auth required.
 	// 503 when cron has stopped ticking / session pool is overloaded /

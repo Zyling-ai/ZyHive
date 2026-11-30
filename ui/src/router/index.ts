@@ -6,184 +6,87 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: () => import('../views/LoginView.vue')
+      component: () => import('../views/LoginView.vue'),
     },
+
+    // ── 5 Primary Converged Workbenches ──────────────────────────
     {
       path: '/',
-      name: 'chat-home',
-      component: () => import('../views/ChatHomeView.vue'),
-      meta: { requiresAuth: true }
+      name: 'workspace',
+      component: () => import('../views/WorkspaceHubView.vue'),
+      meta: { requiresAuth: true, nav: '/' },
     },
     {
-      path: '/dashboard',
-      name: 'dashboard',
-      component: () => import('../views/DashboardView.vue'),
-      meta: { requiresAuth: true }
+      path: '/team',
+      name: 'team-hub',
+      component: () => import('../views/TeamHubView.vue'),
+      meta: { requiresAuth: true, nav: '/team' },
     },
     {
-      path: '/agents',
-      name: 'agents',
-      component: () => import('../views/AgentsView.vue'),
-      meta: { requiresAuth: true }
+      path: '/automation',
+      name: 'automation-hub',
+      component: () => import('../views/AutomationHubView.vue'),
+      meta: { requiresAuth: true, nav: '/automation' },
     },
+    {
+      path: '/knowledge',
+      name: 'knowledge-hub',
+      component: () => import('../views/KnowledgeHubView.vue'),
+      meta: { requiresAuth: true, nav: '/knowledge' },
+    },
+    {
+      path: '/settings',
+      name: 'settings-hub',
+      component: () => import('../views/SettingsHubView.vue'),
+      meta: { requiresAuth: true, nav: '/settings' },
+    },
+
+    // ── Agent Deep-Link Detail & Create Views ────────────────────
     {
       path: '/agents/new',
       name: 'agent-create',
       component: () => import('../views/AgentCreateView.vue'),
-      meta: { requiresAuth: true }
+      meta: { requiresAuth: true, nav: '/team' },
     },
     {
       path: '/agents/:id',
       name: 'agent-detail',
       component: () => import('../views/AgentDetailView.vue'),
-      meta: { requiresAuth: true }
+      meta: { requiresAuth: true, nav: '/team' },
     },
-    {
-      path: '/config/models',
-      name: 'models',
-      component: () => import('../views/ModelsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/config/channels',
-      name: 'channels',
-      component: () => import('../views/ChannelsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/config/tools',
-      name: 'tools',
-      component: () => import('../views/ToolsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/skills',
-      name: 'skills',
-      component: () => import('../views/SkillsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    // Legacy redirect
-    {
-      path: '/config/skills',
-      redirect: '/skills'
-    },
-    {
-      path: '/chats',
-      name: 'chats',
-      component: () => import('../views/ChatsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/goals',
-      name: 'goals',
-      component: () => import('../views/GoalsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/cron',
-      name: 'cron',
-      component: () => import('../views/CronView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/tasks',
-      name: 'tasks',
-      component: () => import('../views/SubagentsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/logs',
-      name: 'logs',
-      component: () => import('../views/LogsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/usage',
-      name: 'usage',
-      component: () => import('../views/UsageView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/tool-audit',
-      name: 'tool-audit',
-      component: () => import('../views/ToolAuditView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/settings',
-      name: 'settings',
-      component: () => import('../views/SettingsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/team',
-      name: 'team',
-      component: () => import('../views/TeamView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/projects',
-      name: 'projects',
-      component: () => import('../views/ProjectsView.vue'),
-      meta: { requiresAuth: true }
-    },
-    // Public chat page (web channel — no auth required)
+
+    // ── Public Web Chat (no auth) ────────────────────────────────
     {
       path: '/chat/:agentId/:channelId',
       name: 'public-chat',
       component: () => import('../views/PublicChatView.vue'),
-      meta: { public: true }
+      meta: { public: true },
     },
-    // Legacy: no channelId — redirects to same page; PublicChatView auto-resolves first channel
     {
       path: '/chat/:agentId',
       name: 'public-chat-legacy',
       component: () => import('../views/PublicChatView.vue'),
-      meta: { public: true }
+      meta: { public: true },
     },
-    // Legacy redirect
-    {
-      path: '/config',
-      redirect: '/config/models'
-    },
-    // ── aiteam (experimental) ─────────────────────────────────────
-    {
-      path: '/aiteam',
-      name: 'aiteam-dashboard',
-      component: () => import('../views/AiteamDashboardView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/aiteam/wallet',
-      name: 'aiteam-wallet',
-      component: () => import('../views/AiteamWalletView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/aiteam/fx',
-      name: 'aiteam-fx',
-      component: () => import('../views/AiteamFXView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/aiteam/guard',
-      name: 'aiteam-guard',
-      component: () => import('../views/AiteamGuardView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/aiteam/judge',
-      name: 'aiteam-judge',
-      component: () => import('../views/AiteamJudgeView.vue'),
-      meta: { requiresAuth: true }
-    },
-    {
-      path: '/aiteam/payroll',
-      name: 'aiteam-payroll',
-      component: () => import('../views/AiteamPayrollView.vue'),
-      meta: { requiresAuth: true }
-    }
-  ]
+
+    // ── Legacy URL Compatibility Redirects ───────────────────────
+    { path: '/dashboard', redirect: { path: '/', query: { tab: 'overview' } } },
+    { path: '/chats', redirect: { path: '/', query: { tab: 'history' } } },
+    { path: '/agents', redirect: { path: '/team', query: { tab: 'members' } } },
+    { path: '/goals', redirect: { path: '/team', query: { tab: 'goals' } } },
+    { path: '/tasks', redirect: { path: '/automation', query: { tab: 'tasks' } } },
+    { path: '/cron', redirect: { path: '/automation', query: { tab: 'cron' } } },
+    { path: '/config/channels', redirect: { path: '/automation', query: { tab: 'channels' } } },
+    { path: '/projects', redirect: { path: '/knowledge', query: { tab: 'projects' } } },
+    { path: '/skills', redirect: { path: '/knowledge', query: { tab: 'skills' } } },
+    { path: '/config/skills', redirect: { path: '/knowledge', query: { tab: 'skills' } } },
+    { path: '/config', redirect: { path: '/settings', query: { tab: 'models' } } },
+    { path: '/config/models', redirect: { path: '/settings', query: { tab: 'models' } } },
+    { path: '/config/tools', redirect: { path: '/settings', query: { tab: 'tools' } } },
+    { path: '/usage', redirect: { path: '/settings', query: { tab: 'usage' } } },
+    { path: '/tool-audit', redirect: { path: '/settings', query: { tab: 'audit' } } },
+    { path: '/logs', redirect: { path: '/settings', query: { tab: 'logs' } } },
+  ],
 })
 
 router.beforeEach((to) => {

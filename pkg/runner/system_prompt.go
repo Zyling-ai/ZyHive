@@ -177,10 +177,6 @@ func BuildSystemPrompt(workspaceDir string) (string, error) {
 	// Inject skills/INDEX.md (lightweight summary instead of full SKILL.md content)
 	injectFile(filepath.Join(workspaceDir, "skills", "INDEX.md"), "skills/INDEX.md")
 
-	// SkillOpt: surface evolving skills' recent attribution lessons up top, so the
-	// agent always sees "what went wrong before" (rebuilt by skillopt maintenance).
-	injectFile(filepath.Join(workspaceDir, "skills", "SKILLOPT_LESSONS.md"), "skills/SKILLOPT_LESSONS.md（技能进化教训 · 优先遵守）")
-
 	// Inject conversations/INDEX.md if it exists
 	injectFile(filepath.Join(workspaceDir, "conversations", "INDEX.md"), "conversations/INDEX.md")
 

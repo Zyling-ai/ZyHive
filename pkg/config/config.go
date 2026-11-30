@@ -37,7 +37,6 @@ type Config struct {
 	Channels      []ChannelEntry  `json:"channels"`            // global channel registry
 	Tools         []ToolEntry     `json:"tools"`               // global capability registry (API keys etc.)
 	Skills        []SkillEntry    `json:"skills"`              // installed skills
-	ACPAgents     []ACPAgentEntry `json:"acpAgents,omitempty"` // external coding-agent CLIs
 	Auth          AuthConfig      `json:"auth"`
 	// ToolPolicyRaw is stored as raw JSON and interpreted by the tools package to avoid import cycles.
 	ToolPolicyRaw json.RawMessage `json:"toolPolicy,omitempty"` // global tool allow/deny/profile
@@ -52,32 +51,6 @@ type Config struct {
 	// Default kind="fixed" with GlobalMaxInflight=0 (no gating); kind="adaptive"
 	// enables AIMD per-provider. See pkg/llm/throttle.go.
 	Throttle ThrottleConfig `json:"throttle,omitempty"`
-
-	// Aiteam — Phase 3 P3-S0: optional experimental subsystem config.
-	// Only consulted when ZYHIVE_EXPERIMENTAL_* env flags are set.
-	Aiteam AiteamConfig `json:"aiteam,omitempty"`
-}
-
-// AiteamConfig holds Phase 3 hooks for aiteam subsystems. Each nested
-// config is consulted only when the corresponding ZYHIVE_EXPERIMENTAL_*
-// flag is on. Empty = use the package default behaviour.
-type AiteamConfig struct {
-	Judge AiteamJudgeConfig `json:"judge,omitempty"`
-}
-
-// AiteamJudgeConfig wires the LLM-driven Judge scorer (P3-S0). When
-// Model is non-empty AND ZYHIVE_EXPERIMENTAL_JUDGE=1, main.go constructs
-// an LLMScorer using that model id (looked up in cfg.Models registry)
-// with HeuristicScorer as fallback. Empty Model = HeuristicScorer only.
-type AiteamJudgeConfig struct {
-	// Model is an entry id from cfg.Models[].ID (e.g. "claude-sonnet-4-6").
-	// The model entry's provider + api key + base url are used to build
-	// the underlying *llm.Client.
-	Model string `json:"model,omitempty"`
-	// MaxTokens caps the LLM response length. Default 1024.
-	MaxTokens int `json:"max_tokens,omitempty"`
-	// TimeoutMs is the hard wall-clock cap per call. Default 30000.
-	TimeoutMs int `json:"timeout_ms,omitempty"`
 }
 
 // BudgetConfig mirrors pkg/budget.Config (kept here so config users don't
@@ -273,17 +246,6 @@ type HeartbeatConfig struct {
 	Enabled     bool   `json:"enabled"`
 	IntervalMin int    `json:"intervalMin,omitempty"` // 0 → default 30 min
 	Prompt      string `json:"prompt,omitempty"`      // empty → use default heartbeat prompt
-}
-
-// ACPAgentEntry defines an external coding-agent CLI (e.g. claude, codex).
-type ACPAgentEntry struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Binary  string   `json:"binary"`            // executable path, e.g. "claude" or "/usr/local/bin/codex"
-	Args    []string `json:"args,omitempty"`    // extra CLI args; use {{task}} placeholder for task injection
-	WorkDir string   `json:"workDir,omitempty"` // default working directory; empty = agent workspace
-	Env     []string `json:"env,omitempty"`     // KEY=VALUE pairs to set in the subprocess
-	Status  string   `json:"status,omitempty"`  // "ok" | "untested" | "error"
 }
 
 // AgentConfig is the on-disk config.json per agent. References global entries by ID.
