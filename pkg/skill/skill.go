@@ -1,34 +1,119 @@
-// Package skill manages per-agent skill metadata and content.
-// Skills are stored at: {workspaceDir}/skills/{skillId}/
-//   skill.json  — metadata (id, name, version, icon, category, description, enabled, installedAt, source)
-//   SKILL.md    — system prompt content injected by runner
+// Package skill manages per-agent skills following the open Agent Skills
+// standard (SKILL.md with YAML frontmatter + optional scripts/ and references/)
+// while maintaining full backward compatibility with legacy skill.json metadata.
+//
+// Supported layouts under {workspaceDir}/skills/{skillId}/:
+//   - Standard Agent Skill: SKILL.md (with YAML frontmatter: name, description, ...)
+//     plus optional scripts/, references/, assets/
+//   - Legacy ZyHive Skill:  skill.json + SKILL.md
 package skill
 
 import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
-// Meta holds the metadata for a single skill (matches skill.json schema).
+// Meta holds the normalized metadata for a single skill.
 type Meta struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Icon        string `json:"icon"`
-	Category    string `json:"category"`
-	Description string `json:"description"`
-	Enabled     bool   `json:"enabled"`
-	InstalledAt string `json:"installedAt"`
-	Source      string `json:"source"` // "local" | "clawhub" | "url"
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version"`
+	Icon         string   `json:"icon"`
+	Category     string   `json:"category"`
+	Description  string   `json:"description"`
+	Enabled      bool     `json:"enabled"`
+	InstalledAt  string   `json:"installedAt"`
+	Source       string   `json:"source"` // "local" | "agentskills" | "url"
+	AllowedTools []string `json:"allowedTools,omitempty"`
+	Scripts      []string `json:"scripts,omitempty"`
+	References   []string `json:"references,omitempty"`
+	Standard     bool     `json:"standard,omitempty"` // true when loaded from SKILL.md frontmatter without skill.json
 }
 
-// skillDir returns the directory path for a specific skill.
+type frontmatter struct {
+	Name         string `yaml:"name"`
+	Description  string `yaml:"description"`
+	Version      string `yaml:"version"`
+	Category     string `yaml:"category"`
+	Icon         string `yaml:"icon"`
+	AllowedTools any    `yaml:"allowed-tools"`
+}
+
 func skillDir(workspaceDir, skillID string) string {
 	return filepath.Join(workspaceDir, "skills", skillID)
 }
 
-// ScanSkills reads all skill.json files under workspaceDir/skills/ and returns their metadata.
+// ParseFrontmatter extracts YAML frontmatter from a SKILL.md document and
+// returns (frontmatter, markdownBody, hasFrontmatter).
+func ParseFrontmatter(content string) (frontmatter, string, bool) {
+	trimmed := strings.TrimPrefix(content, "\ufeff")
+	if !strings.HasPrefix(trimmed, "---\n") && !strings.HasPrefix(trimmed, "---\r\n") {
+		return frontmatter{}, content, false
+	}
+	rest := trimmed[3:]
+	rest = strings.TrimPrefix(rest, "\r")
+	rest = strings.TrimPrefix(rest, "\n")
+
+	endIdx := strings.Index(rest, "\n---")
+	if endIdx < 0 {
+		return frontmatter{}, content, false
+	}
+	yamlText := rest[:endIdx]
+	body := rest[endIdx+4:]
+	body = strings.TrimPrefix(body, "\r")
+	body = strings.TrimPrefix(body, "\n")
+
+	var fm frontmatter
+	if err := yaml.Unmarshal([]byte(yamlText), &fm); err != nil {
+		return frontmatter{}, content, false
+	}
+	return fm, strings.TrimSpace(body), true
+}
+
+func parseAllowedTools(v any) []string {
+	switch raw := v.(type) {
+	case string:
+		fields := strings.Fields(strings.ReplaceAll(raw, ",", " "))
+		if len(fields) == 0 {
+			return nil
+		}
+		return fields
+	case []any:
+		out := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func listSubdirFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ScanSkills discovers all valid skills under workspaceDir/skills/ (both
+// standard SKILL.md folders and legacy skill.json folders).
 func ScanSkills(workspaceDir string) ([]Meta, error) {
 	dir := filepath.Join(workspaceDir, "skills")
 	entries, err := os.ReadDir(dir)
@@ -41,7 +126,7 @@ func ScanSkills(workspaceDir string) ([]Meta, error) {
 
 	var metas []Meta
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		m, err := ReadSkill(workspaceDir, e.Name())
@@ -53,20 +138,73 @@ func ScanSkills(workspaceDir string) ([]Meta, error) {
 	if metas == nil {
 		metas = []Meta{}
 	}
+	sort.Slice(metas, func(i, j int) bool { return metas[i].ID < metas[j].ID })
 	return metas, nil
 }
 
-// ReadSkill reads a single skill's metadata from skill.json.
+// ReadSkill reads a single skill's metadata from skill.json and/or SKILL.md
+// YAML frontmatter. A folder containing only a standard SKILL.md is fully valid.
 func ReadSkill(workspaceDir, skillID string) (*Meta, error) {
-	jsonPath := filepath.Join(skillDir(workspaceDir, skillID), "skill.json")
-	data, err := os.ReadFile(jsonPath)
-	if err != nil {
-		return nil, err
-	}
+	dir := skillDir(workspaceDir, skillID)
+	jsonPath := filepath.Join(dir, "skill.json")
+	mdPath := filepath.Join(dir, "SKILL.md")
+
 	var m Meta
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, err
+	hasJSON := false
+	if data, err := os.ReadFile(jsonPath); err == nil {
+		if err := json.Unmarshal(data, &m); err != nil {
+			return nil, err
+		}
+		hasJSON = true
 	}
+
+	mdBytes, mdErr := os.ReadFile(mdPath)
+	if !hasJSON && mdErr != nil {
+		return nil, mdErr
+	}
+
+	if mdErr == nil {
+		if fm, _, ok := ParseFrontmatter(string(mdBytes)); ok {
+			if m.Name == "" && fm.Name != "" {
+				m.Name = fm.Name
+			}
+			if m.Description == "" && fm.Description != "" {
+				m.Description = fm.Description
+			}
+			if m.Version == "" && fm.Version != "" {
+				m.Version = fm.Version
+			}
+			if m.Category == "" && fm.Category != "" {
+				m.Category = fm.Category
+			}
+			if m.Icon == "" && fm.Icon != "" {
+				m.Icon = fm.Icon
+			}
+			if len(m.AllowedTools) == 0 {
+				m.AllowedTools = parseAllowedTools(fm.AllowedTools)
+			}
+		}
+	}
+
+	if m.ID == "" {
+		m.ID = skillID
+	}
+	if m.Name == "" {
+		m.Name = skillID
+	}
+	if !hasJSON {
+		m.Enabled = true
+		m.Standard = true
+		if m.Source == "" {
+			m.Source = "agentskills"
+		}
+		if m.Version == "" {
+			m.Version = "1.0.0"
+		}
+	}
+
+	m.Scripts = listSubdirFiles(filepath.Join(dir, "scripts"))
+	m.References = listSubdirFiles(filepath.Join(dir, "references"))
 	return &m, nil
 }
 

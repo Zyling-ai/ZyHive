@@ -1,6 +1,4 @@
-// Package skill — skill INDEX.md builder.
-// RebuildIndex scans installed skills and generates a lightweight INDEX.md
-// that the runner injects into the system prompt instead of full SKILL.md content.
+// Package skill — progressive-disclosure skill INDEX.md builder.
 package skill
 
 import (
@@ -11,8 +9,8 @@ import (
 )
 
 // RebuildIndex scans all installed skills in workspaceDir/skills/ and writes
-// workspaceDir/skills/INDEX.md with a summary table.
-// Called after self_install_skill and self_uninstall_skill tool executions.
+// workspaceDir/skills/INDEX.md with progressive-disclosure instructions so the
+// agent reads a skill's SKILL.md only when relevant.
 func RebuildIndex(workspaceDir string) error {
 	metas, err := ScanSkills(workspaceDir)
 	if err != nil {
@@ -20,25 +18,32 @@ func RebuildIndex(workspaceDir string) error {
 	}
 
 	var sb strings.Builder
-	sb.WriteString("## 已安装技能\n\n")
-	sb.WriteString("| 技能 | 分类 | 描述 | 状态 |\n")
-	sb.WriteString("|------|------|------|------|\n")
+	sb.WriteString("## 已安装技能（Agent Skills · 按需披露）\n\n")
+	sb.WriteString("当任务与下列技能相关时，请先用 `read` 读取对应 `SKILL.md` 获取完整说明与流程。\n\n")
+	sb.WriteString("| 技能 | 描述 | 路径 | 附带资源 |\n")
+	sb.WriteString("|------|------|------|----------|\n")
 	for _, m := range metas {
-		status := "✅ 已启用"
 		if !m.Enabled {
-			status = "❌ 已禁用"
+			continue
 		}
-		category := m.Category
-		if category == "" {
-			category = "通用"
-		}
-		desc := m.Description
+		desc := strings.ReplaceAll(strings.TrimSpace(m.Description), "\n", " ")
 		runes := []rune(desc)
-		if len(runes) > 40 {
-			desc = string(runes[:40]) + "…"
+		if len(runes) > 80 {
+			desc = string(runes[:80]) + "…"
 		}
-		sb.WriteString(fmt.Sprintf("| %s | %s | %s | %s |\n",
-			m.Name, category, desc, status))
+		var extras []string
+		if len(m.Scripts) > 0 {
+			extras = append(extras, fmt.Sprintf("scripts(%d)", len(m.Scripts)))
+		}
+		if len(m.References) > 0 {
+			extras = append(extras, fmt.Sprintf("references(%d)", len(m.References)))
+		}
+		extraStr := "-"
+		if len(extras) > 0 {
+			extraStr = strings.Join(extras, ", ")
+		}
+		sb.WriteString(fmt.Sprintf("| %s | %s | `skills/%s/SKILL.md` | %s |\n",
+			m.Name, desc, m.ID, extraStr))
 	}
 
 	indexPath := filepath.Join(workspaceDir, "skills", "INDEX.md")

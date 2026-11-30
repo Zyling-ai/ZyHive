@@ -48,6 +48,7 @@ var toolGroups = map[string][]string{
 	"group:self":      {"self_list_skills", "self_install_skill", "self_uninstall_skill", "self_rename", "self_update_soul", "self_set_env", "self_delete_env", "wish_add", "wish_list"},
 	"group:project":   {"project_list", "project_read", "project_write", "project_create", "project_glob"},
 	"group:network":   {"network_note", "chat_note"},
+	"group:mcp":       {"mcp__*"},
 }
 
 // profileAllowlists maps profile name → allowed tool names (nil = all).
@@ -200,9 +201,27 @@ func allowsAllPolicyLayers(policies []*ToolPolicy, name string) bool {
 	return true
 }
 
+func matchesToolSet(set map[string]bool, name string) bool {
+	if len(set) == 0 {
+		return false
+	}
+	if set["*"] || set[name] {
+		return true
+	}
+	for pat := range set {
+		if strings.HasSuffix(pat, "*") {
+			prefix := strings.TrimSuffix(pat, "*")
+			if prefix != "" && strings.HasPrefix(name, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func policyAllowsTool(policy ToolPolicy, name string) bool {
 	deny := expandNames(policy.Deny)
-	if deny["*"] || deny[name] {
+	if matchesToolSet(deny, name) {
 		return false
 	}
 	allowed := true
@@ -216,7 +235,7 @@ func policyAllowsTool(policy ToolPolicy, name string) bool {
 		}
 	}
 	extra := expandNames(policy.Allow)
-	return allowed || extra["*"] || extra[name]
+	return allowed || matchesToolSet(extra, name)
 }
 
 // ConfigureGovernance is the single finalization point for registry policy and

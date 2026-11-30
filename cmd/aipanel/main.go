@@ -30,6 +30,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/cron"
 	"github.com/Zyling-ai/zyhive/pkg/llm"
 	"github.com/Zyling-ai/zyhive/pkg/logging"
+	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/netguard"
 	"github.com/Zyling-ai/zyhive/pkg/project"
 	"github.com/Zyling-ai/zyhive/pkg/session"
@@ -334,6 +335,15 @@ func main() {
 
 	// Wire cron engine into agent pool so agents can manage cron jobs via tools.
 	pool.SetCronEngine(cronEngine)
+
+	// External MCP tool server manager (stdio + Streamable HTTP)
+	mcpMgr := mcp.NewManager()
+	defer mcpMgr.CloseAll()
+	if len(cfg.MCPServers) > 0 {
+		mcpMgr.Sync(cfg.MCPServers)
+		log.Printf("MCP servers configured: %d", len(cfg.MCPServers))
+	}
+	pool.SetMCPManager(mcpMgr)
 
 	// Tool-call approval broker must be attached before any heartbeat, channel,
 	// cron, or subagent can create a Runner.

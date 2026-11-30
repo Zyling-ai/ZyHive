@@ -40,6 +40,7 @@ func mutatesSharedConfig(request *http.Request) bool {
 		"/api/channels",
 		"/api/tools",
 		"/api/skills",
+		"/api/mcp/servers",
 	} {
 		if request.URL.Path == prefix || strings.HasPrefix(request.URL.Path, prefix+"/") {
 			return true

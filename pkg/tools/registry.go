@@ -753,7 +753,7 @@ func (r *Registry) Execute(ctx context.Context, name string, input json.RawMessa
 		return "", fmt.Errorf("unknown tool %q — available tools: [%s]", name, strings.Join(available, ", "))
 	}
 	// Approval gate (F-01). A missing broker fails closed.
-	if r.askNames["*"] || r.askNames[strings.ToLower(name)] {
+	if matchesToolSet(r.askNames, strings.ToLower(name)) {
 		if r.broker == nil {
 			return "", fmt.Errorf("%w: %s", ErrApprovalUnavailable, name)
 		}
