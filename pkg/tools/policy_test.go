@@ -41,7 +41,7 @@ func TestPolicyGroupsCoverDynamicToolNames(t *testing.T) {
 		t.Fatal("group:agent missing subagent reporting tools")
 	}
 	runtime := expandNames([]string{"group:runtime"})
-	if !runtime["process"] || !runtime["acp_list"] || !runtime["acp_spawn"] {
+	if !runtime["exec"] || !runtime["process"] {
 		t.Fatal("group:runtime missing managed process tools")
 	}
 }

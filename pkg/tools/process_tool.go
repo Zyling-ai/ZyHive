@@ -420,7 +420,7 @@ var processToolDef = llm.ToolDef{
 		"type":"object",
 		"properties":{
 			"action":{"type":"string","enum":["list","log","write","kill","poll"],"description":"Action to perform"},
-			"sessionId":{"type":"string","description":"Process ID returned by bash/acp_spawn (required for log/write/kill/poll)"},
+			"sessionId":{"type":"string","description":"Process ID returned by exec/bash background execution (required for log/write/kill/poll)"},
 			"data":{"type":"string","description":"Data to write to stdin (for write action)"},
 			"offset":{"type":"number","description":"Line offset for log (0-indexed)"},
 			"limit":{"type":"number","description":"Max lines to return for log (default 100)"},

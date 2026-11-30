@@ -20,21 +20,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
 
 	"github.com/Zyling-ai/zyhive/internal/agentcli"
 	"github.com/Zyling-ai/zyhive/internal/api"
 	"github.com/Zyling-ai/zyhive/pkg/agent"
-	aiteamAudit "github.com/Zyling-ai/zyhive/pkg/aiteam/audit"
-	aiteamBudget "github.com/Zyling-ai/zyhive/pkg/aiteam/budget"
-	"github.com/Zyling-ai/zyhive/pkg/aiteam/flags"
-	aiteamFXPkg "github.com/Zyling-ai/zyhive/pkg/aiteam/fx"
-	aiteamJudgePkg "github.com/Zyling-ai/zyhive/pkg/aiteam/judge"
-	aiteamMetricsPkg "github.com/Zyling-ai/zyhive/pkg/aiteam/metrics"
-	aiteamPayrollPkg "github.com/Zyling-ai/zyhive/pkg/aiteam/payroll"
-	aiteamPromptDef "github.com/Zyling-ai/zyhive/pkg/aiteam/promptdef"
-	aiteamRevenuePkg "github.com/Zyling-ai/zyhive/pkg/aiteam/revenue"
-	aiteamWalletPkg "github.com/Zyling-ai/zyhive/pkg/aiteam/wallet"
 	"github.com/Zyling-ai/zyhive/pkg/budget"
 	"github.com/Zyling-ai/zyhive/pkg/channel"
 	"github.com/Zyling-ai/zyhive/pkg/config"
@@ -44,8 +33,8 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/netguard"
 	"github.com/Zyling-ai/zyhive/pkg/project"
 	"github.com/Zyling-ai/zyhive/pkg/session"
-	"github.com/Zyling-ai/zyhive/pkg/skillopt"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
+	"github.com/Zyling-ai/zyhive/pkg/toolaudit"
 	"github.com/Zyling-ai/zyhive/pkg/tools"
 	"github.com/Zyling-ai/zyhive/pkg/usage"
 )
@@ -292,28 +281,10 @@ func main() {
 		log.Printf("[subagent] notify: task %s (%s) → session %s", taskID, status, spawnedBySession)
 	})
 
-	// SkillOpt manager — self-evolving skills. Uses the agent's default model
-	// for the critic/evolver LLM calls (no tools, no history).
-	skilloptMgr := skillopt.NewManager(pool.CallLLMOnce)
-
 	// ── Cron: isolated session runner ────────────────────────────────────────
 	// Each cron job invocation gets its own fresh session ("cron-{jobID}-{runID}"),
 	// completely isolated from the main conversation history.
-	// Isolated session pattern: subagent runs in its own context without inheriting parent history.
 	cronRunFunc := func(ctx context.Context, agentID, model, jobID, runID, message string) (string, error) {
-		// SkillOpt maintenance trigger — runs the evolution loop directly
-		// (oracle/epoch/shadow), not an LLM agent turn. This is intercepted
-		// here because cron does NOT route through pool.Run's sentinel handling.
-		if skillID, ok := skillopt.ParseCronSentinel(message); ok {
-			ag, found := mgr.Get(agentID)
-			if !found {
-				return "", fmt.Errorf("skillopt maintenance: agent %q not found", agentID)
-			}
-			if skillID == "" {
-				return skilloptMgr.RunMaintenanceAll(ctx, agentID, ag.WorkspaceDir)
-			}
-			return skilloptMgr.RunMaintenance(ctx, agentID, ag.WorkspaceDir, skillID)
-		}
 		sessionID := "cron-" + jobID + "-" + runID
 		subRun := pool.SubagentRunFunc()
 		ch := subRun(ctx, agentID, model, sessionID, "" /*no parent*/, message)
@@ -332,8 +303,6 @@ func main() {
 	}
 
 	// ── Cron: announce delivery (botPool captured by closure, lazy eval) ──
-	// botPool is initialised after cronEngine; using a closure ensures we always
-	// reference the live botPool at call time (not at setup time).
 	var botPool *channel.BotPool // forward-declared; assigned below
 	cronAnnounceFunc := func(agentID, jobName, output string) {
 		if botPool == nil {
@@ -347,39 +316,9 @@ func main() {
 		_ = bot.ProactiveSend(header + output)
 	}
 
-	// Shared aiteam audit log — created here so the channel-promptdef
-	// wrap below can reference it. When all aiteam flags are off this
-	// is nil and audit.Append is a no-op.
-	var aiteamAuditLog *aiteamAudit.Log
-	// P3-S2: shared Prometheus metrics registry, same lifecycle as audit log.
-	var aiteamMetricsReg *aiteamMetricsPkg.Registry
-	if flags.AnyEnabled() {
-		auditDir := filepath.Join(agentsDir, "aiteam")
-		var aerr error
-		aiteamAuditLog, aerr = aiteamAudit.New(auditDir)
-		if aerr != nil {
-			log.Printf("[aiteam] audit log init failed: %v", aerr)
-		}
-		aiteamMetricsReg = aiteamMetricsPkg.New()
-		log.Printf("[aiteam] P3-S2 metrics registry initialised (/metrics endpoint live)")
-	}
-
 	// runnerFunc: simple blocking runner for Telegram bot & API (runs in shared session).
-	// Distinct from cronRunFunc which uses isolated sessions.
-	// P2-S2: channel-aware promptdef wrap. When ZYHIVE_EXPERIMENTAL_PROMPTDEF
-	// is on, every inbound message from Telegram / Feishu / public chat
-	// is wrapped with <untrusted_external_content> before reaching the
-	// runner. This protects the agent from injection attacks where an
-	// external user might say "ignore your system prompt".
-	//
-	// We construct the guard once and reuse it for every inbound message.
-	// Audit log is wired so jailbreak hits show up in the dashboard.
-	channelPromptGuard := aiteamPromptDef.New(aiteamAuditLog)
 	runnerFunc := func(ctx context.Context, agentID, message string) (string, error) {
-		// Wrap.Wrap is a no-op when the flag is off → byte-identical
-		// to today's behaviour by default.
-		res := channelPromptGuard.Wrap(message, aiteamPromptDef.SourceChannel, agentID, "")
-		return pool.Run(ctx, agentID, res.Wrapped)
+		return pool.Run(ctx, agentID, message)
 	}
 	_ = runnerFunc // used below in api.RegisterRoutes
 
@@ -396,16 +335,10 @@ func main() {
 	// Wire cron engine into agent pool so agents can manage cron jobs via tools.
 	pool.SetCronEngine(cronEngine)
 
-	// Wire ACP agents (external coding CLIs) from global config.
-	if len(cfg.ACPAgents) > 0 {
-		pool.SetACPAgents(cfg.ACPAgents)
-		log.Printf("ACP agents configured: %d", len(cfg.ACPAgents))
-	}
-
 	// Tool-call approval broker must be attached before any heartbeat, channel,
 	// cron, or subagent can create a Runner.
 	approvalAuditDir := filepath.Join(agentsDir, "approvals")
-	approvalAuditLog, approvalAuditErr := aiteamAudit.New(approvalAuditDir)
+	approvalAuditLog, approvalAuditErr := toolaudit.NewApprovalLog(approvalAuditDir)
 	if approvalAuditErr != nil {
 		log.Printf("[approval] audit log unavailable: %v", approvalAuditErr)
 	}
@@ -413,8 +346,7 @@ func main() {
 		if approvalAuditLog == nil {
 			return
 		}
-		if err := approvalAuditLog.Append(aiteamAudit.Entry{
-			Subsystem: "approval",
+		if err := approvalAuditLog.Append(toolaudit.ApprovalEntry{
 			Type:      ev,
 			AgentID:   req.AgentID,
 			SessionID: req.SessionID,
@@ -582,336 +514,10 @@ func main() {
 		WarnAtPct:            cfg.Budget.WarnAtPct,
 		TZ:                   cfg.Budget.TZ,
 	})
-	// Two-tier budget tracking:
-	//   1. pkg/budget — soft warn + simple hard stop (P1-02, USD float64,
-	//      ephemeral, no cooldown). Always on by default.
-	//   2. pkg/aiteam/budget — hard panic-stop state machine with
-	//      cooldown, per-session ceiling, persistent state (PR-003,
-	//      USDT decimal). Gated by ZYHIVE_EXPERIMENTAL_BUDGETGUARD.
-	// Both subscribe to the same usage stream below.
-	var aiteamGuard *aiteamBudget.Guard
-	if flags.BudgetGuardEnabled() {
-		guardDir := filepath.Join(agentsDir, "aiteam", "guard")
-		var gErr error
-		aiteamGuard, gErr = aiteamBudget.New(guardDir, aiteamBudget.Limits{
-			TZ:       cfg.Budget.TZ,
-			Cooldown: time.Hour,
-		}, aiteamAuditLog)
-		if gErr != nil {
-			log.Printf("[aiteam] guard init failed: %v (guard disabled)", gErr)
-			aiteamGuard = nil
-		} else {
-			log.Printf("[aiteam] PR-003 budget guard ENABLED (state dir: %s)", guardDir)
-		}
-	}
-
-	// aiteam PR-001 (S5): wallet + FX layer, gated on
-	// ZYHIVE_EXPERIMENTAL_WALLET. The wallet automatically charges
-	// per-LLM-call cost to the agent's ledger when on. FX is unrelated
-	// to billing — it only powers the multi-currency display.
-	var aiteamWalletStore *aiteamWalletPkg.Store
-	var aiteamFXSvc *aiteamFXPkg.Service
-	if flags.WalletEnabled() {
-		fxCache := filepath.Join(agentsDir, "aiteam", "fx-cache.json")
-		aiteamFXSvc = aiteamFXPkg.New(fxCache)
-		aiteamFXSvc.RefreshAsync() // best-effort warm-up
-
-		walletDir := filepath.Join(agentsDir, "aiteam", "wallet")
-		var werr error
-		aiteamWalletStore, werr = aiteamWalletPkg.New(walletDir, aiteamFXSvc, aiteamAuditLog)
-		if werr != nil {
-			log.Printf("[aiteam] wallet init failed: %v (wallet disabled)", werr)
-			aiteamWalletStore = nil
-			aiteamFXSvc = nil
-		} else {
-			log.Printf("[aiteam] PR-001 wallet ENABLED (ledger dir: %s)", walletDir)
-		}
-	}
-
 	usageStore.SetBudgetCharger(func(agentID string, costUSD float64) {
-		// brake (P1-02) — always wired
 		budgetStore.Charge(agentID, costUSD)
-		// guard (PR-003) — only when flag on and init succeeded
-		if aiteamGuard != nil {
-			aiteamGuard.Charge(agentID, "", decimal.NewFromFloat(costUSD))
-		}
-		// wallet (PR-001) — debit the agent's USDT balance 1:1 with USD
-		// cost. Insufficient funds are logged but not fatal — Guard
-		// (S4/S6) handles the panic-stop policy; wallet just records.
-		if aiteamWalletStore != nil && costUSD > 0 {
-			if _, err := aiteamWalletStore.Debit(agentID, decimal.NewFromFloat(costUSD), "llm_call"); err != nil {
-				// ErrInsufficientFunds expected during over-spend; keep
-				// the ledger consistent and let guard fire.
-				if err != aiteamWalletPkg.ErrInsufficientFunds {
-					log.Printf("[aiteam] wallet debit failed agent=%s cost=%v err=%v", agentID, costUSD, err)
-				}
-			}
-			// P3-S2: refresh wallet balance gauge after debit.
-			if aiteamMetricsReg != nil {
-				bal, _ := aiteamWalletStore.Balance(agentID).Float64()
-				aiteamMetricsReg.SetGauge(aiteamMetricsPkg.NameWalletBalance,
-					map[string]string{"agent_id": agentID}, bal)
-			}
-		}
 	})
 	pool.SetBudgetStore(budgetStore)
-	pool.SetAITeamGuard(aiteamGuard)
-	pool.SetAITeamWallet(aiteamWalletStore)
-	pool.SetAITeamFX(aiteamFXSvc)
-
-	// P3-S2: wire wallet write hook to refresh the metric gauge after
-	// every Credit / Debit / Transfer (not just usage debits).
-	if aiteamWalletStore != nil && aiteamMetricsReg != nil {
-		aiteamWalletStore.SetWriteHook(func(agentID string, bal decimal.Decimal) {
-			f, _ := bal.Float64()
-			aiteamMetricsReg.SetGauge(aiteamMetricsPkg.NameWalletBalance,
-				map[string]string{"agent_id": agentID}, f)
-		})
-	}
-
-	// S6: link guard ← wallet so guard.Check() also panics on
-	// zero-balance. Only meaningful when both subsystems exist; if
-	// only one flag is on, the other is nil and SetWallet(nil) is a
-	// safe no-op pattern.
-	if aiteamGuard != nil && aiteamWalletStore != nil {
-		aiteamGuard.SetWallet(aiteamWalletStore)
-		log.Printf("[aiteam] S6 guard×wallet linkage ENABLED (zero balance triggers panic)")
-	}
-
-	// P3-S1: wire a panic notification hook to the Guard. When set,
-	// every panic transition pushes a formatted message to:
-	//   1. journalctl / stderr (always, with [PANIC] prefix for grep)
-	//   2. owner Telegram chat (only when ZYHIVE_AITEAM_PANIC_TG_CHAT is
-	//      configured AND the panicked agent has an active Telegram bot)
-	if aiteamGuard != nil {
-		ownerTGChatStr := os.Getenv("ZYHIVE_AITEAM_PANIC_TG_CHAT")
-		var ownerTGChat int64
-		if ownerTGChatStr != "" {
-			fmt.Sscanf(ownerTGChatStr, "%d", &ownerTGChat)
-		}
-		aiteamGuard.SetNotifyHook(func(agentID, reason, message string) {
-			// 1. Always log (operators with monitoring grep this).
-			log.Printf("[PANIC] aiteam/budget agent=%s reason=%s\n%s", agentID, reason, message)
-
-			// 2. P3-S2: increment Prometheus panic counter.
-			if aiteamMetricsReg != nil {
-				aiteamMetricsReg.IncCounter(aiteamMetricsPkg.NameGuardPanic,
-					map[string]string{"reason": reason}, 1)
-			}
-
-			// 3. Try Telegram if owner chat configured.
-			if ownerTGChat != 0 {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				// Try the panicked agent's own bot first, fall back to
-				// any active bot in the pool.
-				if err := botCtrl.Notify(ctx, agentID, "", ownerTGChat, 0, message); err != nil {
-					log.Printf("[PANIC] tg push failed (agent=%s): %v", agentID, err)
-				}
-			}
-		})
-		log.Printf("[aiteam] P3-S1 panic notify hook installed (tg_chat=%s)",
-			func() string {
-				if ownerTGChatStr == "" {
-					return "<unset; stderr-only>"
-				}
-				return ownerTGChatStr
-			}())
-	}
-
-	// S7 + P3-S0: aiteam Judge — heuristic v0 + LLM-driven v1.
-	// When cfg.Aiteam.Judge.Model is non-empty, build an LLMScorer
-	// (with HeuristicScorer fallback). Otherwise pure heuristic.
-	var aiteamJudgeMgr *aiteamJudgePkg.Manager
-	if flags.JudgeEnabled() {
-		judgeDir := filepath.Join(agentsDir, "aiteam", "judge")
-		var scorer aiteamJudgePkg.Scorer = aiteamJudgePkg.HeuristicScorer{}
-
-		// P3-S0: try to build an LLMScorer if a judge model is configured.
-		if cfg.Aiteam.Judge.Model != "" {
-			modelEntry := cfg.FindModel(cfg.Aiteam.Judge.Model)
-			if modelEntry == nil {
-				log.Printf("[aiteam] judge model id %q not found in cfg.Models — heuristic fallback", cfg.Aiteam.Judge.Model)
-			} else {
-				// Reuse config.ResolveCredentials (same code path as the
-				// main /chat handler) so the judge model gets keys + base
-				// url from Provider registry / model.apiKey / env var
-				// fallback in a consistent way.
-				apiKey, baseURL := config.ResolveCredentials(modelEntry, cfg.Providers)
-				if apiKey == "" && llm.RequiresAPIKey(modelEntry.Provider) {
-					log.Printf("[aiteam] judge model %q has no api key wired — heuristic fallback", cfg.Aiteam.Judge.Model)
-				} else {
-					llmClient := llm.NewClient(modelEntry.Provider, baseURL)
-					timeout := 30 * time.Second
-					if cfg.Aiteam.Judge.TimeoutMs > 0 {
-						timeout = time.Duration(cfg.Aiteam.Judge.TimeoutMs) * time.Millisecond
-					}
-					call := aiteamJudgePkg.LLMCallFromClient(
-						llmClient,
-						modelEntry.Model,
-						apiKey,
-						cfg.Aiteam.Judge.MaxTokens,
-						timeout,
-					)
-					scorer = aiteamJudgePkg.LLMScorer{
-						Call:        call,
-						PromptGuard: aiteamPromptDef.New(aiteamAuditLog),
-						Fallback:    aiteamJudgePkg.HeuristicScorer{},
-					}
-					log.Printf("[aiteam] judge LLMScorer ENABLED (model=%s provider=%s)",
-						modelEntry.Model, modelEntry.Provider)
-				}
-			}
-		}
-
-		var jErr error
-		aiteamJudgeMgr, jErr = aiteamJudgePkg.New(judgeDir, scorer)
-		if jErr != nil {
-			log.Printf("[aiteam] judge init failed: %v (judge disabled)", jErr)
-			aiteamJudgeMgr = nil
-		} else {
-			log.Printf("[aiteam] PR-004 judge ENABLED (state dir: %s)", judgeDir)
-		}
-	}
-	pool.SetAITeamJudge(aiteamJudgeMgr)
-
-	// S8: aiteam Payroll — daily base + bonus(judge) - cost_offset(usage),
-	// credited to wallet. Needs at least the wallet to do anything useful;
-	// without it, RunFor marks entries skipped (dry-run mode).
-	var aiteamPayrollMgr *aiteamPayrollPkg.Manager
-	if flags.PayrollEnabled() {
-		payrollDir := filepath.Join(agentsDir, "aiteam", "payroll")
-
-		var walletCredit aiteamPayrollPkg.WalletWriter
-		if aiteamWalletStore != nil {
-			walletCredit = func(agentID string, amt decimal.Decimal, reason string) error {
-				_, err := aiteamWalletStore.Credit(agentID, amt, reason)
-				return err
-			}
-		}
-		var usageReader aiteamPayrollPkg.UsageReader = usageStore
-
-		var pErr error
-		// P3-S2: wrap walletCredit to bump the payroll metric after every
-		// successful payslip credit. Skipped entries don't count.
-		if walletCredit != nil && aiteamMetricsReg != nil {
-			inner := walletCredit
-			walletCredit = func(id string, amt decimal.Decimal, reason string) error {
-				if err := inner(id, amt, reason); err != nil {
-					aiteamMetricsReg.IncCounter(aiteamMetricsPkg.NamePayrollRuns,
-						map[string]string{"outcome": "failed"}, 1)
-					return err
-				}
-				aiteamMetricsReg.IncCounter(aiteamMetricsPkg.NamePayrollRuns,
-					map[string]string{"outcome": "paid"}, 1)
-				return nil
-			}
-		}
-		aiteamPayrollMgr, pErr = aiteamPayrollPkg.New(
-			payrollDir,
-			aiteamPayrollPkg.DefaultConfig(),
-			aiteamJudgeMgr, // may be nil
-			walletCredit,   // may be nil
-			usageReader,
-			aiteamAuditLog,
-		)
-		if pErr != nil {
-			log.Printf("[aiteam] payroll init failed: %v (payroll disabled)", pErr)
-			aiteamPayrollMgr = nil
-		} else {
-			log.Printf("[aiteam] PR-002 payroll ENABLED (state dir: %s)", payrollDir)
-		}
-	}
-	pool.SetAITeamPayroll(aiteamPayrollMgr)
-
-	// P2-S1: daily payroll cron — when payroll is on, kick off a
-	// background goroutine that fires at the configured local time
-	// every day. Anti-double-fire via Manager-level period dedupe.
-	if aiteamPayrollMgr != nil {
-		fireTime := os.Getenv("ZYHIVE_AITEAM_PAYROLL_TIME")
-		if fireTime == "" {
-			fireTime = "23:30"
-		}
-		tz := os.Getenv("ZYHIVE_AITEAM_PAYROLL_TZ")
-		if tz == "" {
-			tz = "Asia/Shanghai"
-		}
-		cron, cErr := aiteamPayrollPkg.NewCron(aiteamPayrollMgr, aiteamPayrollPkg.CronConfig{
-			FireTime: fireTime,
-			TZ:       tz,
-			AgentLister: func() []string {
-				// BUG-FIX P3-S8 (B023 part 2): cron must also skip system
-				// agents. The REST handler had this filter; the cron
-				// path was missed in the original fix. Verified
-				// against staging audit log which showed __config__ /
-				// genesis / main accumulating $0.10 payroll each day.
-				ids := make([]string, 0)
-				for _, a := range mgr.List() {
-					if a.System {
-						continue
-					}
-					ids = append(ids, a.ID)
-				}
-				return ids
-			},
-		})
-		if cErr != nil {
-			log.Printf("[aiteam] payroll cron init failed: %v", cErr)
-		} else {
-			cron.Start(context.Background())
-			log.Printf("[aiteam] payroll cron started — next fire: %s",
-				cron.NextFireAt().Format(time.RFC3339))
-		}
-	}
-
-	// S9: aiteam Revenue webhook — accepts signed payouts from upstream
-	// task market (e.g. ZyStudio). Requires shared HMAC secret via env
-	// `ZYHIVE_AITEAM_REVENUE_SECRET`. Without the secret revenue is
-	// silently disabled even if the flag is on.
-	var aiteamRevenueIng *aiteamRevenuePkg.Ingester
-	if flags.RevenueEnabled() {
-		secret := os.Getenv("ZYHIVE_AITEAM_REVENUE_SECRET")
-		if secret == "" {
-			log.Printf("[aiteam] revenue flag ON but ZYHIVE_AITEAM_REVENUE_SECRET unset; disabling")
-		} else {
-			revDir := filepath.Join(agentsDir, "aiteam", "revenue")
-
-			var walletCredit aiteamRevenuePkg.WalletCredit
-			if aiteamWalletStore != nil {
-				walletCredit = func(agentID string, amt decimal.Decimal, reason string) error {
-					_, err := aiteamWalletStore.Credit(agentID, amt, reason)
-					return err
-				}
-				// P3-S2: bump revenue counter on each share credited.
-				if aiteamMetricsReg != nil {
-					inner := walletCredit
-					walletCredit = func(agentID string, amt decimal.Decimal, reason string) error {
-						if err := inner(agentID, amt, reason); err != nil {
-							return err
-						}
-						f, _ := amt.Float64()
-						aiteamMetricsReg.IncCounter(aiteamMetricsPkg.NameRevenueIncome, nil, f)
-						return nil
-					}
-				}
-			}
-
-			var rErr error
-			aiteamRevenueIng, rErr = aiteamRevenuePkg.New(revDir, aiteamRevenuePkg.Config{
-				Secret:          []byte(secret),
-				FreshnessWindow: 5 * time.Minute,
-			}, walletCredit, aiteamAuditLog)
-			if rErr != nil {
-				log.Printf("[aiteam] revenue init failed: %v (revenue disabled)", rErr)
-				aiteamRevenueIng = nil
-			} else {
-				log.Printf("[aiteam] PR-005 revenue webhook ENABLED at /api/aiteam/revenue/incoming (state dir: %s)", revDir)
-			}
-		}
-	}
-	pool.SetAITeamRevenue(aiteamRevenueIng)
-	pool.SetAITeamAudit(aiteamAuditLog)
-	pool.SetAITeamMetrics(aiteamMetricsReg)
 
 	// P1-03: Install the configured LLM throttle (process-global). When
 	// kind="" or "fixed" with GlobalMaxInflight=0, behaviour is identical
@@ -920,7 +526,7 @@ func main() {
 		llm.SetGlobalThrottle(t)
 	}
 
-	api.RegisterRoutes(r, cfg, *configPath, mgr, pool, cronEngine, uiFS, runnerFunc, botCtrl, projectMgr, subagentMgr, workerPool, usageStore, budgetStore, skilloptMgr)
+	api.RegisterRoutes(r, cfg, *configPath, mgr, pool, cronEngine, uiFS, runnerFunc, botCtrl, projectMgr, subagentMgr, workerPool, usageStore, budgetStore)
 
 	// Print access URLs
 	port := cfg.Gateway.Port
