@@ -37,6 +37,7 @@ func (h *providerHandler) List(c *gin.Context) {
 		Provider   string `json:"provider"`
 		APIKey     string `json:"apiKey"` // 脱敏
 		BaseURL    string `json:"baseUrl"`
+		EmbedModel string `json:"embedModel,omitempty"`
 		Status     string `json:"status"`
 		ModelCount int    `json:"modelCount"` // 引用此 provider 的模型数量
 	}
@@ -51,8 +52,8 @@ func (h *providerHandler) List(c *gin.Context) {
 		}
 		resp = append(resp, ProviderResp{
 			ID: p.ID, Name: p.Name, Provider: p.Provider,
-			APIKey: masked, BaseURL: p.BaseURL, Status: p.Status,
-			ModelCount: cnt,
+			APIKey: masked, BaseURL: p.BaseURL, EmbedModel: p.EmbedModel,
+			Status: p.Status, ModelCount: cnt,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"providers": resp})
@@ -61,10 +62,11 @@ func (h *providerHandler) List(c *gin.Context) {
 // Create POST /api/providers
 func (h *providerHandler) Create(c *gin.Context) {
 	var body struct {
-		Name     string `json:"name"`
-		Provider string `json:"provider"`
-		APIKey   string `json:"apiKey"`
-		BaseURL  string `json:"baseUrl"`
+		Name       string `json:"name"`
+		Provider   string `json:"provider"`
+		APIKey     string `json:"apiKey"`
+		BaseURL    string `json:"baseUrl"`
+		EmbedModel string `json:"embedModel"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
@@ -73,6 +75,7 @@ func (h *providerHandler) Create(c *gin.Context) {
 	body.Provider = strings.TrimSpace(body.Provider)
 	body.APIKey = strings.TrimSpace(body.APIKey)
 	body.Name = strings.TrimSpace(body.Name)
+	body.EmbedModel = strings.TrimSpace(body.EmbedModel)
 	if body.Provider == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "provider is required"})
 		return
@@ -91,12 +94,13 @@ func (h *providerHandler) Create(c *gin.Context) {
 	}
 
 	entry := config.ProviderEntry{
-		ID:       config.RandID(),
-		Name:     body.Name,
-		Provider: body.Provider,
-		APIKey:   body.APIKey,
-		BaseURL:  baseURL,
-		Status:   "untested",
+		ID:         config.RandID(),
+		Name:       body.Name,
+		Provider:   body.Provider,
+		APIKey:     body.APIKey,
+		BaseURL:    baseURL,
+		EmbedModel: body.EmbedModel,
+		Status:     "untested",
 	}
 	if err := config.Transaction(h.configPath, h.cfg, func(candidate *config.Config) error {
 		candidate.Providers = append(candidate.Providers, entry)
@@ -130,9 +134,10 @@ func (h *providerHandler) Update(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Name    *string `json:"name"`
-		APIKey  *string `json:"apiKey"`
-		BaseURL *string `json:"baseUrl"`
+		Name       *string `json:"name"`
+		APIKey     *string `json:"apiKey"`
+		BaseURL    *string `json:"baseUrl"`
+		EmbedModel *string `json:"embedModel"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
@@ -163,6 +168,9 @@ func (h *providerHandler) Update(c *gin.Context) {
 			}
 			if validatedBaseURL != nil {
 				p.BaseURL = *validatedBaseURL
+			}
+			if body.EmbedModel != nil {
+				p.EmbedModel = strings.TrimSpace(*body.EmbedModel)
 			}
 			updated = *p
 			return nil

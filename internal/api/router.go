@@ -53,6 +53,7 @@ type BotControl struct {
 func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agent.Manager, pool *agent.Pool, cronEngine *cron.Engine, uiFS fs.FS, runnerFunc channel.RunnerFunc, botCtrl BotControl, projectMgr *project.Manager, subagentMgr *subagent.Manager, workerPool *session.WorkerPool, usageStore *usage.Store, budgetStore *budget.Store, skilloptMgr *skillopt.Manager) {
 	configFilePath = cfgPath // wire the active config path for all API handlers
 	rf := runnerFunc
+	r.Use(securityHeadersMiddleware())
 	r.Use(corsMiddleware(cfg.Gateway))
 	// P0-01: trace_id middleware MUST run before requestLogger so logs can
 	// reference it. We log the trace id later via slog.FromContext.

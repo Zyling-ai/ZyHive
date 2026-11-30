@@ -112,9 +112,11 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
+import { startApprovals } from '../composables/useApprovals'
 
+const route = useRoute()
 const router = useRouter()
 const token = ref('')
 const loading = ref(false)
@@ -164,8 +166,12 @@ async function handleLogin() {
     })
     localStorage.setItem('aipanel_token', token.value.trim())
     localStorage.setItem('aipanel_url', base)
-    // 跳转主页
-    router.push('/')
+    startApprovals()
+    const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+    const target = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && rawRedirect !== '/login'
+      ? rawRedirect
+      : '/'
+    router.push(target)
   } catch (e: any) {
     const status = e?.response?.status
     if (status === 401 || status === 403) {

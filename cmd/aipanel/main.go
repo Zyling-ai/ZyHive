@@ -545,8 +545,12 @@ func main() {
 	// Inject build version into API layer
 	api.AppVersion = Version
 
-	// Setup router
-	r := gin.Default()
+	// Setup router (default to ReleaseMode unless explicitly overridden via GIN_MODE)
+	if os.Getenv("GIN_MODE") == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	r := gin.New()
+	r.Use(gin.Recovery())
 	botCtrl := api.BotControl{
 		Start: startBotForChannel,
 		Stop:  botPool.StopBot,

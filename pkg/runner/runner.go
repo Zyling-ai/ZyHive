@@ -85,6 +85,12 @@ type Config struct {
 	// users can drill into a tool card and see the real data.
 	// Added 26.5.12v1 (F-03).
 	ToolAudit *toolaudit.Log
+
+	// PublicMode isolates the system prompt for unauthenticated public channels
+	// (e.g. public web chat). When true, only public persona files are loaded
+	// and private memory, owner profile, network, env vars, and host metadata
+	// are excluded.
+	PublicMode bool
 }
 
 // budgetExceededError is the typed error surfaced when BudgetCheck blocks
@@ -543,55 +549,63 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) e
 
 	// 2. Build system prompt once (identity files + env + runtime metadata).
 	//    Prompt is static for the lifetime of this run — no need to re-read files per iteration.
-	systemPrompt, _ := BuildSystemPrompt(r.cfg.WorkspaceDir)
-	// 能力上下文（工具体检 + 愿望清单）— 让 AI 感知真实能力边界
-	if r.cfg.CapabilitiesContext != "" {
-		systemPrompt = systemPrompt + "\n\n" + r.cfg.CapabilitiesContext
-	}
-	// 当前会话 meta（标题等）— 让 AI 能判断是否需要 session_rename
-	if r.cfg.CurrentSessionContext != "" {
-		systemPrompt = systemPrompt + "\n\n" + r.cfg.CurrentSessionContext
-	}
-	if r.cfg.ProjectContext != "" {
-		systemPrompt = systemPrompt + "\n\n" + r.cfg.ProjectContext
-	}
-	if r.cfg.ExtraContext != "" {
-		systemPrompt = systemPrompt + "\n\n---\n" + r.cfg.ExtraContext
-	}
-	// P1-02: Soft warning when the agent is past the budget warn threshold.
-	// Injected as the LAST block so it sits closer to the model attention.
-	if budgetWarn != "" {
-		systemPrompt = systemPrompt + "\n\n" + budgetWarn
-	}
-	if len(r.cfg.AgentEnv) > 0 {
-		keys := make([]string, 0, len(r.cfg.AgentEnv))
-		for k := range r.cfg.AgentEnv {
-			keys = append(keys, k)
+	var systemPrompt string
+	if r.cfg.PublicMode {
+		systemPrompt, _ = BuildPublicSystemPrompt(r.cfg.WorkspaceDir)
+		if r.cfg.ExtraContext != "" {
+			systemPrompt = systemPrompt + "\n\n---\n" + r.cfg.ExtraContext
 		}
-		sort.Strings(keys)
-		systemPrompt = systemPrompt + "\n\n## 可用环境变量\n" +
-			"以下环境变量已配置，exec 工具运行时自动可用（无需手动导出）：\n" +
-			"- " + strings.Join(keys, "\n- ") + "\n"
-	}
-	// Runtime 紧凑行：给 Agent 完整的运行时自我感知，Token 极少。
-	toolsFlag := "on"
-	if !r.cfg.SupportsTools {
-		toolsFlag = "off(model not supported)"
-	}
-	hostname, _ := os.Hostname()
-	runtimeParts := []string{
-		"agent=" + r.cfg.AgentID,
-		"host=" + hostname,
-		"model=" + r.cfg.Model,
-		"workspace=" + r.cfg.WorkspaceDir,
-		"tools=" + toolsFlag,
-	}
-	if r.cfg.ParentSessionID != "" {
-		runtimeParts = append(runtimeParts, "subagent=true")
-	}
-	systemPrompt = systemPrompt + "\n\nRuntime: " + strings.Join(runtimeParts, " | ")
-	if r.cfg.ParentSessionID != "" {
-		systemPrompt += "\n\n## 任务汇报\n你正在作为子成员执行上级委派的任务。请在完成重要步骤时调用 report_to_parent 工具汇报进展（20-100字，附上进度百分比）。任务全部完成时 status=done, progress=100。"
+	} else {
+		systemPrompt, _ = BuildSystemPrompt(r.cfg.WorkspaceDir)
+		// 能力上下文（工具体检 + 愿望清单）— 让 AI 感知真实能力边界
+		if r.cfg.CapabilitiesContext != "" {
+			systemPrompt = systemPrompt + "\n\n" + r.cfg.CapabilitiesContext
+		}
+		// 当前会话 meta（标题等）— 让 AI 能判断是否需要 session_rename
+		if r.cfg.CurrentSessionContext != "" {
+			systemPrompt = systemPrompt + "\n\n" + r.cfg.CurrentSessionContext
+		}
+		if r.cfg.ProjectContext != "" {
+			systemPrompt = systemPrompt + "\n\n" + r.cfg.ProjectContext
+		}
+		if r.cfg.ExtraContext != "" {
+			systemPrompt = systemPrompt + "\n\n---\n" + r.cfg.ExtraContext
+		}
+		// P1-02: Soft warning when the agent is past the budget warn threshold.
+		// Injected as the LAST block so it sits closer to the model attention.
+		if budgetWarn != "" {
+			systemPrompt = systemPrompt + "\n\n" + budgetWarn
+		}
+		if len(r.cfg.AgentEnv) > 0 {
+			keys := make([]string, 0, len(r.cfg.AgentEnv))
+			for k := range r.cfg.AgentEnv {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			systemPrompt = systemPrompt + "\n\n## 可用环境变量\n" +
+				"以下环境变量已配置，exec 工具运行时自动可用（无需手动导出）：\n" +
+				"- " + strings.Join(keys, "\n- ") + "\n"
+		}
+		// Runtime 紧凑行：给 Agent 完整的运行时自我感知，Token 极少。
+		toolsFlag := "on"
+		if !r.cfg.SupportsTools {
+			toolsFlag = "off(model not supported)"
+		}
+		hostname, _ := os.Hostname()
+		runtimeParts := []string{
+			"agent=" + r.cfg.AgentID,
+			"host=" + hostname,
+			"model=" + r.cfg.Model,
+			"workspace=" + r.cfg.WorkspaceDir,
+			"tools=" + toolsFlag,
+		}
+		if r.cfg.ParentSessionID != "" {
+			runtimeParts = append(runtimeParts, "subagent=true")
+		}
+		systemPrompt = systemPrompt + "\n\nRuntime: " + strings.Join(runtimeParts, " | ")
+		if r.cfg.ParentSessionID != "" {
+			systemPrompt += "\n\n## 任务汇报\n你正在作为子成员执行上级委派的任务。请在完成重要步骤时调用 report_to_parent 工具汇报进展（20-100字，附上进度百分比）。任务全部完成时 status=done, progress=100。"
+		}
 	}
 
 	// 3. Agentic loop — call LLM, handle tools, repeat

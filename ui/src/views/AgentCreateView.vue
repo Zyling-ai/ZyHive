@@ -341,7 +341,7 @@ function confirmAddChannel() {
     if (newChannelForm.allowedFrom) cfg.allowedFrom = newChannelForm.allowedFrom
   } else if (t === 'web') {
     if (newChannelForm.webPassword) cfg.password = newChannelForm.webPassword
-    if (newChannelForm.webWelcome) cfg.welcome = newChannelForm.webWelcome
+    if (newChannelForm.webWelcome) cfg.welcomeMsg = newChannelForm.webWelcome
   }
   const chId = `${t}-${Date.now()}`
   form.agentChannels.push({ id: chId, type: t, name: newChannelForm.name || chId, enabled: true, config: cfg })
@@ -429,6 +429,8 @@ async function save() {
       model: form.modelId || '',
     })
 
+    const partialFailures: string[] = []
+
     // 2. 写入 IDENTITY.md / SOUL.md（如果有内容）
     const writes: Promise<any>[] = []
     if (form.identity.trim()) {
@@ -437,13 +439,21 @@ async function save() {
     if (form.soul.trim()) {
       writes.push(filesApi.write(form.id, 'SOUL.md', form.soul))
     }
-    if (writes.length) await Promise.all(writes)
+    if (writes.length) {
+      try {
+        await Promise.all(writes)
+      } catch (err: any) {
+        partialFailures.push('身份/灵魂文档保存失败：' + (err?.response?.data?.error || err?.message || '未知错误'))
+      }
+    }
 
     // 3. 保存 per-agent 消息通道
     if (form.agentChannels.length) {
       try {
         await agentChannelsApi.set(form.id, form.agentChannels as any)
-      } catch { /* 非致命错误，忽略 */ }
+      } catch (err: any) {
+        partialFailures.push('消息渠道保存失败：' + (err?.response?.data?.error || err?.message || '未知错误'))
+      }
     }
 
     // 4. 默认开启自动记忆
@@ -455,9 +465,18 @@ async function save() {
         focusHint: '',
         cronJobId: '',
       })
-    } catch { /* 非致命错误，忽略 */ }
+    } catch (err: any) {
+      partialFailures.push('自动记忆配置失败：' + (err?.response?.data?.error || err?.message || '未知错误'))
+    }
 
-    ElMessage.success('Agent 创建成功！')
+    if (partialFailures.length > 0) {
+      ElMessage.warning({
+        message: `成员已创建，但部分配置未完成（请在详情页补设）：${partialFailures.join('；')}`,
+        duration: 6000,
+      })
+    } else {
+      ElMessage.success('成员创建成功！')
+    }
     router.push(`/agents/${form.id}`)
   } catch (e: any) {
     ElMessage.error(e.response?.data?.error || '创建失败')
