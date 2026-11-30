@@ -35,9 +35,10 @@ type Config struct {
 	Providers     []ProviderEntry `json:"providers,omitempty"` // API Key 注册表（每个厂商一条）
 	Models        []ModelEntry    `json:"models"`              // global model registry
 	Channels      []ChannelEntry  `json:"channels"`            // global channel registry
-	Tools         []ToolEntry     `json:"tools"`               // global capability registry (API keys etc.)
-	Skills        []SkillEntry    `json:"skills"`              // installed skills
-	Auth          AuthConfig      `json:"auth"`
+	Tools         []ToolEntry      `json:"tools"`                // global capability registry (API keys etc.)
+	Skills        []SkillEntry     `json:"skills"`               // installed skills
+	MCPServers    []MCPServerEntry `json:"mcpServers,omitempty"` // external MCP tool servers (stdio / Streamable HTTP)
+	Auth          AuthConfig       `json:"auth"`
 	// ToolPolicyRaw is stored as raw JSON and interpreted by the tools package to avoid import cycles.
 	ToolPolicyRaw json.RawMessage `json:"toolPolicy,omitempty"` // global tool allow/deny/profile
 
@@ -246,6 +247,23 @@ type HeartbeatConfig struct {
 	Enabled     bool   `json:"enabled"`
 	IntervalMin int    `json:"intervalMin,omitempty"` // 0 → default 30 min
 	Prompt      string `json:"prompt,omitempty"`      // empty → use default heartbeat prompt
+}
+
+// MCPServerEntry defines an external Model Context Protocol (MCP) server that
+// supplies dynamic tools to ZyHive agents through the unified policy/approval/audit layer.
+type MCPServerEntry struct {
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Transport      string            `json:"transport"`                // "stdio" | "http"
+	Command        string            `json:"command,omitempty"`        // stdio executable
+	Args           []string          `json:"args,omitempty"`           // stdio arguments
+	Env            map[string]string `json:"env,omitempty"`            // explicit isolated env vars for stdio
+	URL            string            `json:"url,omitempty"`            // Streamable HTTP endpoint
+	Headers        map[string]string `json:"headers,omitempty"`        // custom HTTP headers (e.g. Authorization)
+	AllowLocalhost bool              `json:"allowLocalhost,omitempty"` // explicit opt-in for local HTTP MCP servers
+	TimeoutSec     int               `json:"timeoutSec,omitempty"`     // per-call timeout (default 30s)
+	Enabled        bool              `json:"enabled"`
+	Status         string            `json:"status,omitempty"` // "ok" | "error" | "untested"
 }
 
 // AgentConfig is the on-disk config.json per agent. References global entries by ID.

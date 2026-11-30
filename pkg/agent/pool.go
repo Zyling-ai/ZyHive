@@ -20,6 +20,7 @@ import (
 	"github.com/Zyling-ai/zyhive/pkg/config"
 	"github.com/Zyling-ai/zyhive/pkg/cron"
 	"github.com/Zyling-ai/zyhive/pkg/llm"
+	"github.com/Zyling-ai/zyhive/pkg/mcp"
 	"github.com/Zyling-ai/zyhive/pkg/memory"
 	"github.com/Zyling-ai/zyhive/pkg/project"
 	"github.com/Zyling-ai/zyhive/pkg/runner"
@@ -54,6 +55,8 @@ type Pool struct {
 	budgetStore *budget.Store
 
 	cronEngine *cron.Engine // optional: enables cron_list/add/remove tools
+
+	mcpMgr *mcp.Manager // optional: mounts external MCP server tools
 
 	approvalBroker *tools.Broker // shared policy approval broker
 
@@ -421,6 +424,12 @@ func (p *Pool) SetUsageStore(s *usage.Store) { p.usageStore = s }
 // SetBudgetStore wires the budget store. May be nil to disable. Idempotent.
 func (p *Pool) SetBudgetStore(s *budget.Store) { p.budgetStore = s }
 
+// SetMCPManager wires the external MCP tool server manager.
+func (p *Pool) SetMCPManager(m *mcp.Manager) { p.mcpMgr = m }
+
+// MCPManager returns the configured MCP manager (may be nil).
+func (p *Pool) MCPManager() *mcp.Manager { return p.mcpMgr }
+
 // Manager returns the underlying agent manager.
 func (p *Pool) Manager() *Manager { return p.manager }
 
@@ -548,6 +557,12 @@ func (p *Pool) configureToolRegistry(reg *tools.Registry, ag *Agent, fileSender 
 	sessAdapter := p.buildSessionAdapter()
 	sessionSender := &poolSessionSender{pool: p}
 	reg.WithSessionTools(sessAdapter, sessAdapter, sessionSender, sessAdapter)
+
+	// Mount external MCP tools before governance finalization so all MCP calls
+	// pass through ToolPolicy (including group:mcp), approval broker, and ToolAudit.
+	if p.mcpMgr != nil {
+		reg.WithMCPManager(p.mcpMgr)
+	}
 
 	// Register Feishu tools if the agent has a Feishu channel configured.
 	for _, ch := range ag.Channels {
