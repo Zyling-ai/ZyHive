@@ -190,7 +190,7 @@ router.beforeEach((to) => {
   if (to.meta.requiresAuth) {
     const token = localStorage.getItem('aipanel_token')
     if (!token && to.name !== 'login') {
-      return true
+      return { name: 'login', query: { redirect: to.fullPath } }
     }
   }
   return true

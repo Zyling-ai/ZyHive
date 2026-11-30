@@ -133,6 +133,9 @@
             <template v-if="updater.updateStatus.value?.stage === 'done' && updater.restartDetected.value">
               ✅ 服务已重启，新版本 {{ updater.currentVersion.value }} 运行中
             </template>
+            <template v-else-if="updater.updateStatus.value?.stage === 'done' && updater.restartTimedOut.value">
+              ⚠️ 等待服务重启确认超时，请确认服务已启动后手动刷新
+            </template>
             <template v-else-if="updater.updateStatus.value?.stage === 'done'">
               ⏳ 升级成功，等待服务重启中…
             </template>
@@ -356,9 +359,9 @@ import api from './api'
 import { useUpdater } from './composables/useUpdater'
 import { useCurrency, SUPPORTED_CURRENCIES, type Currency } from './composables/useCurrency'
 import { getFlags } from './api/aiteam'
-import { useApprovals, approve as apvApprove, deny as apvDeny } from './composables/useApprovals'
+import { useApprovals, startApprovals, stopApprovals, approve as apvApprove, deny as apvDeny } from './composables/useApprovals'
 
-// F-01: 全局审批 store（首次访问启动 SSE 连接）
+// F-01: 全局审批 store（仅登录态下启动 SSE 连接）
 const { pending: approvalPending } = useApprovals()
 
 function shortTime(s: string) {
@@ -541,12 +544,16 @@ function onMenuSelect() {
   if (isMobile.value) mobileDrawerOpen.value = false
 }
 
-// Close drawer on route change
-watch(() => route.path, () => {
+// Close drawer on route change and keep approval stream aligned with auth state
+watch(() => route.path, (p) => {
   if (isMobile.value) mobileDrawerOpen.value = false
+  if (p !== '/login' && !p.startsWith('/chat/') && localStorage.getItem('aipanel_token')) {
+    startApprovals()
+  }
 })
 
 function logout() {
+  stopApprovals()
   localStorage.removeItem('aipanel_token')
   router.push('/login')
 }

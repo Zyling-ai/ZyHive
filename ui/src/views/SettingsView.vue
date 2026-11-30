@@ -93,8 +93,13 @@
           <!-- 升级完成后提示刷新 -->
           <div v-if="updateStatus?.stage === 'done' && restartDetected" class="restart-tip">
             <el-icon><CircleCheckFilled /></el-icon>
-            服务已重启，新版本 {{ updateStatus.newVersion }} 运行中
+            服务已重启，新版本 {{ currentVersion || updateStatus.newVersion }} 运行中
             <el-button type="primary" size="small" style="margin-left:12px" @click="reloadPage">刷新页面</el-button>
+          </div>
+          <div v-else-if="updateStatus?.stage === 'done' && restartTimedOut" class="rollback-tip">
+            <el-icon><WarningFilled /></el-icon>
+            等待重启确认超时（90s），请检查服务状态后手动刷新页面
+            <el-button size="small" style="margin-left:12px" @click="reloadPage">手动检查并刷新</el-button>
           </div>
           <div v-else-if="updateStatus?.stage === 'done'" class="restart-tip waiting">
             <el-icon class="spin"><Loading /></el-icon>
@@ -204,6 +209,7 @@ const currentVersion = updater.currentVersion
 const updateStatus = updater.updateStatus
 const updateRunning = updater.updateRunning
 const restartDetected = updater.restartDetected
+const restartTimedOut = updater.restartTimedOut
 const checkResult = ref<UpdateCheckResult | null>(null)
 const checking = ref(false)
 
