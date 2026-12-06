@@ -192,6 +192,110 @@ func (h *chatHandler) SessionStatus(c *gin.Context) {
 	})
 }
 
+// StopChat POST /api/agents/:id/chat/stop
+// Cancels the currently active turn in the agent's SessionWorker so the LLM stream
+// and any in-flight tool execution stop immediately while preserving partial output.
+func (h *chatHandler) StopChat(c *gin.Context) {
+	id := c.Param("id")
+	if _, ok := h.manager.Get(id); !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
+		return
+	}
+	var body struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	sid := strings.TrimSpace(body.SessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(c.Query("sessionId"))
+	}
+	if sid == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sessionId required"})
+		return
+	}
+	w := h.workerPool.Get(id, sid)
+	if w == nil {
+		c.JSON(http.StatusOK, gin.H{"ok": true, "stopped": false})
+		return
+	}
+	stopped := w.CancelCurrent()
+	c.JSON(http.StatusOK, gin.H{"ok": true, "stopped": stopped})
+}
+
+// CompactSession POST /api/agents/:id/sessions/:sid/compact
+// Manually summarizes older turns in a session (like mainstream /compact) to free
+// context window space and reduce per-turn token spend.
+func (h *chatHandler) CompactSession(c *gin.Context) {
+	id := c.Param("id")
+	ag, ok := h.manager.Get(id)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "agent not found"})
+		return
+	}
+	sid := strings.TrimSpace(c.Param("sid"))
+	if sid == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sessionId required"})
+		return
+	}
+	if h.workerPool != nil {
+		if w := h.workerPool.Get(id, sid); w != nil && w.IsBusy() {
+			c.JSON(http.StatusConflict, gin.H{"error": "当前会话正在生成回复，请等待完成或先停止后再压缩上下文"})
+			return
+		}
+	}
+
+	me, apiKey, model, err := h.resolveModel(ag)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	_, resolvedBaseURL := config.ResolveCredentials(me, h.cfg.Providers)
+	llmClient := llm.NewClient(me.Provider, resolvedBaseURL)
+
+	callLLM := func(ctx context.Context, systemPrompt, userMsg string) (string, error) {
+		userJSON, _ := json.Marshal(userMsg)
+		req := &llm.ChatRequest{
+			Model:     model,
+			APIKey:    apiKey,
+			System:    systemPrompt,
+			Messages:  []llm.ChatMessage{{Role: "user", Content: userJSON}},
+			MaxTokens: 2048,
+		}
+		ch, err := llmClient.Stream(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		var sb strings.Builder
+		for ev := range ch {
+			if ev.Type == llm.EventTextDelta {
+				sb.WriteString(ev.Text)
+			}
+			if ev.Type == llm.EventError && ev.Err != nil {
+				return sb.String(), ev.Err
+			}
+		}
+		return sb.String(), nil
+	}
+
+	store := session.NewStore(ag.SessionDir)
+	tokensBefore := store.EstimateTokens(sid)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
+	defer cancel()
+
+	compacted, err := session.CompactWithKeep(ctx, store, sid, callLLM, ag.WorkspaceDir, 4)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "压缩失败: " + err.Error()})
+		return
+	}
+	tokensAfter := store.EstimateTokens(sid)
+	c.JSON(http.StatusOK, gin.H{
+		"ok":           true,
+		"compacted":    compacted,
+		"tokensBefore": tokensBefore,
+		"tokensAfter":  tokensAfter,
+	})
+}
+
 // pipeSSE subscribes to the worker's broadcaster and streams events via SSE.
 // Browser disconnect stops the SSE pipe but does NOT cancel the runner.
 func (h *chatHandler) pipeSSE(c *gin.Context, worker *session.SessionWorker) {
@@ -216,7 +320,7 @@ func (h *chatHandler) pipeSSE(c *gin.Context, worker *session.SessionWorker) {
 				return false
 			}
 			fmt.Fprintf(w, "data: %s\n\n", ev.Data)
-			return ev.Type != "done" && ev.Type != "error"
+			return ev.Type != "done" && ev.Type != "error" && ev.Type != "cancelled"
 		case <-ticker.C:
 			// SSE comment — ignored by browser but resets any proxy idle timer
 			fmt.Fprintf(w, ": keepalive\n\n")
@@ -258,6 +362,9 @@ func (h *chatHandler) execRunner(
 		}
 		if h.mcpMgr != nil {
 			toolRegistry.WithMCPManager(h.mcpMgr)
+		}
+		if len(h.cfg.EnterpriseConnectors) > 0 {
+			toolRegistry.WithEnterpriseConnectors(h.cfg.EnterpriseConnectors)
 		}
 	}
 	if len(agEnv) > 0 {
@@ -375,6 +482,7 @@ func (h *chatHandler) execRunner(
 	if ag != nil {
 		capCtx = agent.BuildCapabilitiesContext(toolRegistry, ag, h.cfg, workspaceDir)
 	}
+	fbClient, fbModel, fbKey, fbProvider, fbSupportsTools := h.resolveFallback(ag, model)
 	r := runner.New(runner.Config{
 		AgentID:               agentID,
 		WorkspaceDir:          workspaceDir,
@@ -383,6 +491,11 @@ func (h *chatHandler) execRunner(
 		Provider:              provider,
 		SessionID:             sessionID,
 		LLM:                   llmClient,
+		FallbackLLM:           fbClient,
+		FallbackModel:         fbModel,
+		FallbackAPIKey:        fbKey,
+		FallbackProvider:      fbProvider,
+		FallbackSupportsTools: fbSupportsTools,
 		Tools:                 toolRegistry,
 		SupportsTools:         supportsTools,
 		Session:               store,
@@ -485,6 +598,22 @@ func runEventToJSON(ev runner.RunEvent) []byte {
 		if ev.CacheReadTokens > 0 {
 			m["cache_read_tokens"] = ev.CacheReadTokens
 		}
+	case "cancelled":
+		m["sessionId"] = ev.SessionID
+		m["tokenEstimate"] = ev.TokenEstimate
+		m["text"] = ev.Text
+		if ev.RunID != "" {
+			m["runId"] = ev.RunID
+		}
+		if ev.InputTokens > 0 || ev.OutputTokens > 0 {
+			m["input_tokens"] = ev.InputTokens
+			m["output_tokens"] = ev.OutputTokens
+		}
+		if ev.CacheReadTokens > 0 {
+			m["cache_read_tokens"] = ev.CacheReadTokens
+		}
+	case "failover":
+		m["text"] = ev.Text
 	case "compaction_start":
 		m["tokens_before"] = ev.CompactionTokensBefore
 	case "compaction_end":
@@ -553,6 +682,28 @@ func (h *chatHandler) resolveModel(ag *agent.Agent) (*config.ModelEntry, string,
 		}
 	}
 	return me, key, me.ProviderModel(), nil
+}
+
+// resolveFallback returns the backup LLM client and credentials when the agent
+// has configured a valid FallbackModelID different from its primary model.
+func (h *chatHandler) resolveFallback(ag *agent.Agent, primaryModel string) (llm.Client, string, string, string, *bool) {
+	if ag == nil || ag.FallbackModelID == "" {
+		return nil, "", "", "", nil
+	}
+	fb := h.cfg.FindModel(ag.FallbackModelID)
+	if fb == nil {
+		return nil, "", "", "", nil
+	}
+	fbModel := fb.ProviderModel()
+	if fbModel == "" || fbModel == primaryModel {
+		return nil, "", "", "", nil
+	}
+	apiKey, baseURL := config.ResolveCredentials(fb, h.cfg.Providers)
+	if apiKey == "" && llm.RequiresAPIKey(fb.Provider) {
+		return nil, "", "", "", nil
+	}
+	st := config.ModelSupportsTools(fb)
+	return llm.NewClient(fb.Provider, baseURL), fbModel, apiKey, fb.Provider, &st
 }
 
 // ListSessions GET /api/agents/:id/sessions

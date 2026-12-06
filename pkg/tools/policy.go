@@ -49,6 +49,7 @@ var toolGroups = map[string][]string{
 	"group:project":   {"project_list", "project_read", "project_write", "project_create", "project_glob"},
 	"group:network":   {"network_note", "chat_note"},
 	"group:mcp":       {"mcp__*"},
+	"group:biz":       {"biz__*"},
 }
 
 // profileAllowlists maps profile name → allowed tool names (nil = all).
@@ -56,6 +57,40 @@ var profileAllowlists = map[string][]string{
 	"minimal": {
 		"send_message", "memory_search",
 	},
+	// 只读咨询/客服/制度问答岗：仅允许检索知识、读项目与工作区，禁止写入、命令行与外发
+	"readonly": {
+		"read", "grep", "glob",
+		"memory_search",
+		"project_list", "project_read", "project_glob",
+		"agent_list", "sessions_list",
+	},
+	// 办公文秘/行政/运营/法务岗：文档读写、项目协作、信息检索与日程安排，不含命令行执行
+	"office": flatten(
+		toolGroups["group:fs"],
+		toolGroups["group:memory"],
+		toolGroups["group:project"],
+		toolGroups["group:web"],
+		toolGroups["group:network"],
+		toolGroups["group:agent"],
+		toolGroups["group:sessions"],
+		toolGroups["group:cron"],
+		[]string{"send_file", "show_image", "image"},
+	),
+	// 业务集成/财务/外贸/销售跟单岗：办公能力 + 企业业务系统接口(biz__*) + MCP + 消息通知，不含命令行
+	"business": flatten(
+		toolGroups["group:fs"],
+		toolGroups["group:memory"],
+		toolGroups["group:project"],
+		toolGroups["group:web"],
+		toolGroups["group:network"],
+		toolGroups["group:agent"],
+		toolGroups["group:sessions"],
+		toolGroups["group:cron"],
+		toolGroups["group:messaging"],
+		toolGroups["group:biz"],
+		toolGroups["group:mcp"],
+		[]string{"show_image", "image"},
+	),
 	"coding": flatten(
 		toolGroups["group:fs"],
 		toolGroups["group:runtime"],
@@ -226,13 +261,8 @@ func policyAllowsTool(policy ToolPolicy, name string) bool {
 	}
 	allowed := true
 	if policy.Profile != "" && policy.Profile != "full" {
-		allowed = false
-		for _, candidate := range profileAllowlists[policy.Profile] {
-			if candidate == name {
-				allowed = true
-				break
-			}
-		}
+		profileSet := expandNames(profileAllowlists[policy.Profile])
+		allowed = matchesToolSet(profileSet, name)
 	}
 	extra := expandNames(policy.Allow)
 	return allowed || matchesToolSet(extra, name)

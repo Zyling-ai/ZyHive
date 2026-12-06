@@ -106,7 +106,16 @@ type Config struct {
 	// turn records its lifecycle, model/tool/compaction steps, checkpoints, and
 	// final cache-aware cost into SQLite for crash recovery & trace inspection.
 	RunStore  *run.Store
-	RunSource string // "chat" | "channel" | "cron" | "subagent" | "mcp" | "heartbeat" | "agent"
+	RunSource string // "chat" | "channel" | "cron" | "subagent" | "mcp" | "heartbeat" | "agent" | "gateway"
+
+	// Optional: backup model failover chain. When the primary model fails
+	// before producing output, Runner transparently switches to the fallback
+	// model and records a failover step in the durable Run ledger.
+	FallbackLLM           llm.Client
+	FallbackModel         string
+	FallbackAPIKey        string
+	FallbackProvider      string
+	FallbackSupportsTools *bool
 }
 
 // budgetExceededError is the typed error surfaced when BudgetCheck blocks
@@ -173,6 +182,14 @@ func New(cfg Config) *Runner {
 		// not already a RetryClient.
 		if _, isRetry := cfg.LLM.(*llm.RetryClient); !isRetry {
 			cfg.LLM = llm.WithRetry(cfg.LLM)
+		}
+	}
+	if cfg.FallbackLLM != nil {
+		if t := llm.GlobalThrottle(); t != nil {
+			cfg.FallbackLLM = llm.WithThrottle(cfg.FallbackLLM, t, cfg.FallbackProvider)
+		}
+		if _, isRetry := cfg.FallbackLLM.(*llm.RetryClient); !isRetry {
+			cfg.FallbackLLM = llm.WithRetry(cfg.FallbackLLM)
 		}
 	}
 	r := &Runner{cfg: cfg}
@@ -767,7 +784,61 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) (
 	// 3. Agentic loop — call LLM, handle tools, repeat
 	const maxIter = 30
 	planningContinuations := 0 // track how many auto-continuations we've injected
+	usedFallback := false
+	emitCancelled := func(partialText string) {
+		if r.cfg.SessionID != "" && r.cfg.Session != nil && strings.TrimSpace(partialText) != "" {
+			partialContent := buildAssistantContent(partialText, nil)
+			_ = r.cfg.Session.AppendMessageWithTools(r.cfg.SessionID, "assistant", partialContent, allToolCallRecords)
+		}
+		rec.finish(run.StatusCancelled, r.cfg.Model, totalInputToks, totalOutputToks, totalCacheReadToks, totalCacheWriteToks, "cancelled by user")
+		runFinished = true
+		tokenEstimate := 0
+		if r.cfg.Session != nil {
+			tokenEstimate = r.cfg.Session.EstimateTokens(r.cfg.SessionID)
+		}
+		out <- RunEvent{
+			Type:             "cancelled",
+			Text:             "已停止生成",
+			RunID:            rec.id(),
+			SessionID:        r.cfg.SessionID,
+			TokenEstimate:    tokenEstimate,
+			InputTokens:      totalInputToks,
+			OutputTokens:     totalOutputToks,
+			CacheReadTokens:  totalCacheReadToks,
+			CacheWriteTokens: totalCacheWriteToks,
+		}
+	}
+	tryFailover := func(cause error) bool {
+		if usedFallback || r.cfg.FallbackLLM == nil || r.cfg.FallbackModel == "" {
+			return false
+		}
+		if errors.Is(ctx.Err(), context.Canceled) || errors.Is(cause, context.Canceled) {
+			return false
+		}
+		oldModel := r.cfg.Model
+		usedFallback = true
+		r.cfg.LLM = r.cfg.FallbackLLM
+		r.cfg.Model = r.cfg.FallbackModel
+		r.cfg.APIKey = r.cfg.FallbackAPIKey
+		r.cfg.Provider = r.cfg.FallbackProvider
+		if r.cfg.FallbackSupportsTools != nil {
+			r.cfg.SupportsTools = *r.cfg.FallbackSupportsTools
+		}
+		fsID := rec.startStep("failover", r.cfg.Model, fmt.Sprintf("from=%s cause=%v", oldModel, cause))
+		rec.finishStep(fsID, "succeeded", "switched to "+r.cfg.Model, 0, 0, 0, "")
+		log.Printf("[runner] failover agent=%s from=%s to=%s err=%v", r.cfg.AgentID, oldModel, r.cfg.Model, cause)
+		out <- RunEvent{
+			Type: "failover",
+			Text: fmt.Sprintf("主模型（%s）暂不可用，已自动切换至备用模型（%s）继续执行。", oldModel, r.cfg.Model),
+		}
+		return true
+	}
+
 	for i := 0; i < maxIter; i++ {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			emitCancelled("")
+			return nil
+		}
 		// Sanitize history before each API call to catch any orphaned tool_use/tool_result
 		// blocks that may have accumulated from previous runs, interruptions, or continuation injections.
 		r.history = sanitizeHistory(r.history)
@@ -792,17 +863,26 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) (
 		events, err := r.cfg.LLM.Stream(ctx, req)
 		if err != nil {
 			rec.finishStep(modelStepID, "failed", "", 0, 0, 0, err.Error())
+			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+				emitCancelled("")
+				return nil
+			}
+			if tryFailover(err) {
+				i--
+				continue
+			}
 			return fmt.Errorf("llm stream: %w", err)
 		}
 
 		var (
-			assistantText       string
-			toolCalls           []llm.ToolCall
-			stopReason          string
-			turnInputToks       int
-			turnOutputToks      int
-			turnCacheReadToks   int
-			turnCacheWriteToks  int
+			assistantText      string
+			toolCalls          []llm.ToolCall
+			stopReason         string
+			turnInputToks      int
+			turnOutputToks     int
+			turnCacheReadToks  int
+			turnCacheWriteToks int
+			streamErr          error
 		)
 
 		for ev := range events {
@@ -836,17 +916,33 @@ func (r *Runner) run(ctx context.Context, userMsg string, out chan<- RunEvent) (
 			case llm.EventStop:
 				stopReason = ev.StopReason
 			case llm.EventError:
-				totalInputToks += turnInputToks
-				totalOutputToks += turnOutputToks
-				totalCacheReadToks += turnCacheReadToks
-				totalCacheWriteToks += turnCacheWriteToks
-				errMsg := ""
-				if ev.Err != nil {
-					errMsg = ev.Err.Error()
-				}
-				rec.finishStep(modelStepID, "failed", assistantText, turnInputToks, turnOutputToks, turnCacheReadToks, errMsg)
-				return ev.Err
+				streamErr = ev.Err
 			}
+		}
+		if streamErr != nil {
+			totalInputToks += turnInputToks
+			totalOutputToks += turnOutputToks
+			totalCacheReadToks += turnCacheReadToks
+			totalCacheWriteToks += turnCacheWriteToks
+			rec.finishStep(modelStepID, "failed", assistantText, turnInputToks, turnOutputToks, turnCacheReadToks, streamErr.Error())
+			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(streamErr, context.Canceled) {
+				emitCancelled(assistantText)
+				return nil
+			}
+			if strings.TrimSpace(assistantText) == "" && len(toolCalls) == 0 && tryFailover(streamErr) {
+				i--
+				continue
+			}
+			return streamErr
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			totalInputToks += turnInputToks
+			totalOutputToks += turnOutputToks
+			totalCacheReadToks += turnCacheReadToks
+			totalCacheWriteToks += turnCacheWriteToks
+			rec.finishStep(modelStepID, "failed", assistantText, turnInputToks, turnOutputToks, turnCacheReadToks, "cancelled by user")
+			emitCancelled(assistantText)
+			return nil
 		}
 		// Accumulate total tokens and record usage after each LLM turn
 		totalInputToks += turnInputToks

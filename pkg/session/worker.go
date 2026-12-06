@@ -49,6 +49,9 @@ type SessionWorker struct {
 	busy      atomic.Bool
 	reserved  atomic.Bool
 
+	cancelMu sync.Mutex
+	cancelFn context.CancelFunc
+
 	key  workerKey
 	pool *WorkerPool // back-reference for self-removal
 }
@@ -95,9 +98,24 @@ func (w *SessionWorker) IsBusy() bool {
 	return w.busy.Load()
 }
 
+// CancelCurrent aborts the currently executing turn (if any) without tearing
+// down the worker, allowing the user to immediately send a follow-up message.
+// Returns true if an active turn was signalled to cancel.
+func (w *SessionWorker) CancelCurrent() bool {
+	w.cancelMu.Lock()
+	fn := w.cancelFn
+	w.cancelMu.Unlock()
+	if fn != nil {
+		fn()
+		return true
+	}
+	return false
+}
+
 // Stop shuts down the worker goroutine (idempotent).
 func (w *SessionWorker) Stop() {
 	w.stopOnce.Do(func() {
+		w.CancelCurrent()
 		w.enqueueMu.Lock()
 		w.stopped = true
 		if w.idleTimer != nil {
@@ -147,8 +165,18 @@ func (w *SessionWorker) process(req RunRequest) {
 		w.enqueueMu.Unlock()
 	}()
 
-	// Use background context — runner is NOT tied to any HTTP request lifecycle.
-	ctx := context.Background()
+	// Use cancellable background context — decoupled from HTTP disconnects,
+	// yet immediately abortable via CancelCurrent() (Stop button / Esc).
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancelMu.Lock()
+	w.cancelFn = cancel
+	w.cancelMu.Unlock()
+	defer func() {
+		w.cancelMu.Lock()
+		w.cancelFn = nil
+		w.cancelMu.Unlock()
+		cancel()
+	}()
 	var runErr error
 	func() {
 		defer func() {
