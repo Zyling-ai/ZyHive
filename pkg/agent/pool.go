@@ -573,6 +573,12 @@ func (p *Pool) configureToolRegistry(reg *tools.Registry, ag *Agent, fileSender 
 		reg.WithMCPManager(p.mcpMgr)
 	}
 
+	// Mount zero-code enterprise HTTP business connectors (biz__<id>) before
+	// governance finalization so they obey group:biz, role profiles, approvals, and ToolAudit.
+	if len(p.cfg.EnterpriseConnectors) > 0 {
+		reg.WithEnterpriseConnectors(p.cfg.EnterpriseConnectors)
+	}
+
 	// Register Feishu tools if the agent has a Feishu channel configured.
 	for _, ch := range ag.Channels {
 		if ch.Type == "feishu" && ch.Enabled && ch.Config["appId"] != "" && ch.Config["appSecret"] != "" {
@@ -657,6 +663,42 @@ func (p *Pool) resolveModel(ag *Agent) (*config.ModelEntry, error) {
 		return m, nil
 	}
 	return nil, fmt.Errorf("no model configured")
+}
+
+type fallbackResolved struct {
+	client        llm.Client
+	model         string
+	apiKey        string
+	provider      string
+	supportsTools *bool
+}
+
+// resolveFallback resolves the agent's optional backup model for automatic failover.
+// Returns zero-value when unset, invalid, or identical to the primary model.
+func (p *Pool) resolveFallback(ag *Agent, primaryModel string) fallbackResolved {
+	if ag == nil || ag.FallbackModelID == "" {
+		return fallbackResolved{}
+	}
+	fb := p.cfg.FindModel(ag.FallbackModelID)
+	if fb == nil {
+		return fallbackResolved{}
+	}
+	fbModel := fb.ProviderModel()
+	if fbModel == "" || fbModel == primaryModel {
+		return fallbackResolved{}
+	}
+	apiKey, baseURL := config.ResolveCredentials(fb, p.cfg.Providers)
+	if apiKey == "" && llm.RequiresAPIKey(fb.Provider) {
+		return fallbackResolved{}
+	}
+	st := config.ModelSupportsTools(fb)
+	return fallbackResolved{
+		client:        llm.NewClient(fb.Provider, baseURL),
+		model:         fbModel,
+		apiKey:        apiKey,
+		provider:      fb.Provider,
+		supportsTools: &st,
+	}
 }
 
 // ConsolidateMemory triggers memory consolidation for an agent (summarise + trim sessions).
@@ -820,25 +862,31 @@ func (p *Pool) RunWithSource(ctx context.Context, agentID, message, source strin
 	toolOwnerSessionID := fmt.Sprintf("run-%d", time.Now().UnixNano())
 	p.finalizeToolRegistry(toolRegistry, ag, toolOwnerSessionID)
 	store := session.NewStore(ag.SessionDir)
+	fb := p.resolveFallback(ag, model)
 
 	r := runner.New(runner.Config{
-		AgentID:             ag.ID,
-		WorkspaceDir:        ag.WorkspaceDir,
-		Model:               model,
-		APIKey:              apiKey,
-		Provider:            modelEntry.Provider,
-		LLM:                 llmClient,
-		Tools:               toolRegistry,
-		SupportsTools:       config.ModelSupportsTools(modelEntry),
-		Session:             store,
-		ProjectContext:      p.buildProjectContext(ag.ID),
-		AgentEnv:            ag.Env,
-		UsageRecorder:       p.usageRecorder(),
-		BudgetCheck:         p.budgetChecker(),
-		CapabilitiesContext: BuildCapabilitiesContext(toolRegistry, ag, p.cfg, ag.WorkspaceDir),
-		ToolAudit:           toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
-		RunStore:            p.runStore,
-		RunSource:           source,
+		AgentID:               ag.ID,
+		WorkspaceDir:          ag.WorkspaceDir,
+		Model:                 model,
+		APIKey:                apiKey,
+		Provider:              modelEntry.Provider,
+		LLM:                   llmClient,
+		FallbackLLM:           fb.client,
+		FallbackModel:         fb.model,
+		FallbackAPIKey:        fb.apiKey,
+		FallbackProvider:      fb.provider,
+		FallbackSupportsTools: fb.supportsTools,
+		Tools:                 toolRegistry,
+		SupportsTools:         config.ModelSupportsTools(modelEntry),
+		Session:               store,
+		ProjectContext:        p.buildProjectContext(ag.ID),
+		AgentEnv:              ag.Env,
+		UsageRecorder:         p.usageRecorder(),
+		BudgetCheck:           p.budgetChecker(),
+		CapabilitiesContext:   BuildCapabilitiesContext(toolRegistry, ag, p.cfg, ag.WorkspaceDir),
+		ToolAudit:             toolaudit.New(filepath.Dir(ag.WorkspaceDir)),
+		RunStore:              p.runStore,
+		RunSource:             source,
 	})
 
 	// Run and collect all text
@@ -910,6 +958,7 @@ func (p *Pool) RunStreamEvents(ctx context.Context, agentID, message, sessionID 
 		}
 	}
 
+	fb := p.resolveFallback(ag, model)
 	r := runner.New(runner.Config{
 		AgentID:               ag.ID,
 		WorkspaceDir:          ag.WorkspaceDir,
@@ -917,6 +966,11 @@ func (p *Pool) RunStreamEvents(ctx context.Context, agentID, message, sessionID 
 		APIKey:                apiKey,
 		Provider:              modelEntry.Provider,
 		LLM:                   llmClient,
+		FallbackLLM:           fb.client,
+		FallbackModel:         fb.model,
+		FallbackAPIKey:        fb.apiKey,
+		FallbackProvider:      fb.provider,
+		FallbackSupportsTools: fb.supportsTools,
 		Tools:                 toolRegistry,
 		SupportsTools:         config.ModelSupportsTools(modelEntry),
 		Session:               store,
@@ -976,6 +1030,7 @@ func (p *Pool) RunStream(ctx context.Context, agentID, message, sessionID string
 	p.configureToolRegistry(toolRegistry, ag, nil)
 	p.finalizeToolRegistry(toolRegistry, ag, sessionID)
 	store := session.NewStore(ag.SessionDir)
+	fb := p.resolveFallback(ag, model)
 
 	r := runner.New(runner.Config{
 		AgentID:               ag.ID,
@@ -984,6 +1039,11 @@ func (p *Pool) RunStream(ctx context.Context, agentID, message, sessionID string
 		APIKey:                apiKey,
 		Provider:              modelEntry.Provider,
 		LLM:                   llmClient,
+		FallbackLLM:           fb.client,
+		FallbackModel:         fb.model,
+		FallbackAPIKey:        fb.apiKey,
+		FallbackProvider:      fb.provider,
+		FallbackSupportsTools: fb.supportsTools,
 		Tools:                 toolRegistry,
 		SupportsTools:         config.ModelSupportsTools(modelEntry),
 		Session:               store,
@@ -1142,6 +1202,7 @@ func (p *Pool) subagentRunFuncExt() subagent.RunFuncExt {
 			} else if task.Label == "mcp-dispatch" {
 				runSource = "mcp"
 			}
+			fb := p.resolveFallback(ag, resolvedModel)
 			r := runner.New(runner.Config{
 				AgentID:               ag.ID,
 				WorkspaceDir:          ag.WorkspaceDir,
@@ -1151,6 +1212,11 @@ func (p *Pool) subagentRunFuncExt() subagent.RunFuncExt {
 				SessionID:             task.SessionID,
 				ParentSessionID:       task.SpawnedBySession,
 				LLM:                   llmClient,
+				FallbackLLM:           fb.client,
+				FallbackModel:         fb.model,
+				FallbackAPIKey:        fb.apiKey,
+				FallbackProvider:      fb.provider,
+				FallbackSupportsTools: fb.supportsTools,
 				Tools:                 toolRegistry,
 				SupportsTools:         supportsTools,
 				Session:               store,
@@ -1236,6 +1302,7 @@ func (p *Pool) SubagentRunFunc() subagent.RunFunc {
 			if strings.HasPrefix(sessionID, "cron-") {
 				runSource = "cron"
 			}
+			fb := p.resolveFallback(ag, resolvedModel)
 			r := runner.New(runner.Config{
 				AgentID:               ag.ID,
 				WorkspaceDir:          ag.WorkspaceDir,
@@ -1245,6 +1312,11 @@ func (p *Pool) SubagentRunFunc() subagent.RunFunc {
 				SessionID:             sessionID,
 				ParentSessionID:       parentSessionID,
 				LLM:                   llmClient,
+				FallbackLLM:           fb.client,
+				FallbackModel:         fb.model,
+				FallbackAPIKey:        fb.apiKey,
+				FallbackProvider:      fb.provider,
+				FallbackSupportsTools: fb.supportsTools,
 				Tools:                 toolRegistry,
 				SupportsTools:         supportsToolsLegacy,
 				Session:               store,

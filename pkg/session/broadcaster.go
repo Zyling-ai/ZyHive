@@ -55,7 +55,7 @@ func (b *Broadcaster) Publish(ev BroadcastEvent) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.buffer = append(b.buffer, ev)
-	if ev.Type == "done" || ev.Type == "error" {
+	if ev.Type == "done" || ev.Type == "error" || ev.Type == "cancelled" {
 		b.done = true
 	}
 	for _, ch := range b.subs {

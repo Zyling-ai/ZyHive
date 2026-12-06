@@ -31,9 +31,10 @@ type Agent struct {
 	ID            string                  `json:"id"`
 	Name          string                  `json:"name"`
 	Description   string                  `json:"description,omitempty"`
-	Model         string                  `json:"model"`              // legacy: "provider/model"
-	ModelID       string                  `json:"modelId"`            // references Config.Models[].ID
-	Channels      []config.ChannelEntry   `json:"channels,omitempty"` // per-agent channels (own bots)
+	Model           string                  `json:"model"`                     // legacy: "provider/model"
+	ModelID         string                  `json:"modelId"`                   // references Config.Models[].ID
+	FallbackModelID string                  `json:"fallbackModelId,omitempty"` // optional backup model on primary outage/rate-limit
+	Channels        []config.ChannelEntry   `json:"channels,omitempty"`        // per-agent channels (own bots)
 	ToolIDs       []string                `json:"toolIds,omitempty"`
 	SkillIDs      []string                `json:"skillIds,omitempty"`
 	AvatarColor   string                  `json:"avatarColor,omitempty"`
@@ -51,9 +52,10 @@ type agentConfig struct {
 	ID            string                  `json:"id"`
 	Name          string                  `json:"name"`
 	Description   string                  `json:"description,omitempty"`
-	Model         string                  `json:"model,omitempty"` // legacy compat
-	ModelID       string                  `json:"modelId,omitempty"`
-	Channels      []config.ChannelEntry   `json:"channels,omitempty"` // per-agent channels
+	Model           string                  `json:"model,omitempty"` // legacy compat
+	ModelID         string                  `json:"modelId,omitempty"`
+	FallbackModelID string                  `json:"fallbackModelId,omitempty"`
+	Channels        []config.ChannelEntry   `json:"channels,omitempty"` // per-agent channels
 	ToolIDs       []string                `json:"toolIds,omitempty"`
 	SkillIDs      []string                `json:"skillIds,omitempty"`
 	AvatarColor   string                  `json:"avatarColor,omitempty"`
@@ -144,9 +146,10 @@ func (m *Manager) LoadAll() error {
 			ID:            cfg.ID,
 			Name:          cfg.Name,
 			Description:   cfg.Description,
-			Model:         cfg.Model,
-			ModelID:       cfg.ModelID,
-			Channels:      cfg.Channels,
+			Model:           cfg.Model,
+			ModelID:         cfg.ModelID,
+			FallbackModelID: cfg.FallbackModelID,
+			Channels:        cfg.Channels,
 			ToolIDs:       cfg.ToolIDs,
 			SkillIDs:      cfg.SkillIDs,
 			AvatarColor:   cfg.AvatarColor,
@@ -244,9 +247,10 @@ type CreateOpts struct {
 	ID            string                `json:"id"`
 	Name          string                `json:"name"`
 	Description   string                `json:"description,omitempty"`
-	Model         string                `json:"model,omitempty"` // legacy: "provider/model"
-	ModelID       string                `json:"modelId,omitempty"`
-	Channels      []config.ChannelEntry `json:"channels,omitempty"` // per-agent channels
+	Model           string                `json:"model,omitempty"` // legacy: "provider/model"
+	ModelID         string                `json:"modelId,omitempty"`
+	FallbackModelID string                `json:"fallbackModelId,omitempty"`
+	Channels        []config.ChannelEntry `json:"channels,omitempty"` // per-agent channels
 	ToolIDs       []string              `json:"toolIds,omitempty"`
 	SkillIDs      []string              `json:"skillIds,omitempty"`
 	AvatarColor   string                `json:"avatarColor,omitempty"`
@@ -310,9 +314,10 @@ func (m *Manager) CreateWithOpts(opts CreateOpts) (*Agent, error) {
 		ID:            opts.ID,
 		Name:          opts.Name,
 		Description:   opts.Description,
-		Model:         opts.Model,
-		ModelID:       opts.ModelID,
-		Channels:      opts.Channels,
+		Model:           opts.Model,
+		ModelID:         opts.ModelID,
+		FallbackModelID: opts.FallbackModelID,
+		Channels:        opts.Channels,
 		ToolIDs:       opts.ToolIDs,
 		SkillIDs:      opts.SkillIDs,
 		AvatarColor:   opts.AvatarColor,
@@ -341,9 +346,10 @@ func (m *Manager) CreateWithOpts(opts CreateOpts) (*Agent, error) {
 		ID:            opts.ID,
 		Name:          opts.Name,
 		Description:   opts.Description,
-		Model:         opts.Model,
-		ModelID:       opts.ModelID,
-		Channels:      opts.Channels,
+		Model:           opts.Model,
+		ModelID:         opts.ModelID,
+		FallbackModelID: opts.FallbackModelID,
+		Channels:        opts.Channels,
 		ToolIDs:       opts.ToolIDs,
 		SkillIDs:      opts.SkillIDs,
 		AvatarColor:   opts.AvatarColor,
@@ -398,8 +404,9 @@ func (m *Manager) Remove(id string) error {
 type UpdateOpts struct {
 	Name          *string                 `json:"name,omitempty"`
 	Description   *string                 `json:"description,omitempty"`
-	ModelID       *string                 `json:"modelId,omitempty"`
-	Model         *string                 `json:"model,omitempty"`
+	ModelID         *string                 `json:"modelId,omitempty"`
+	FallbackModelID *string                 `json:"fallbackModelId,omitempty"`
+	Model           *string                 `json:"model,omitempty"`
 	AvatarColor   *string                 `json:"avatarColor,omitempty"`
 	ToolIDs       []string                `json:"toolIds"`
 	SkillIDs      []string                `json:"skillIds"`
@@ -444,6 +451,10 @@ func (m *Manager) UpdateAgent(agentID string, opts UpdateOpts) error {
 	if opts.ModelID != nil {
 		cfg.ModelID = *opts.ModelID
 		candidate.ModelID = *opts.ModelID
+	}
+	if opts.FallbackModelID != nil {
+		cfg.FallbackModelID = *opts.FallbackModelID
+		candidate.FallbackModelID = *opts.FallbackModelID
 	}
 	if opts.Model != nil {
 		cfg.Model = *opts.Model

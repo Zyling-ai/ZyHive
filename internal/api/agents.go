@@ -22,21 +22,22 @@ type agentHandler struct {
 
 // AgentInfo is the JSON shape returned to the frontend.
 type AgentInfo struct {
-	ID           string                  `json:"id"`
-	Name         string                  `json:"name"`
-	Description  string                  `json:"description,omitempty"`
-	Model        string                  `json:"model"`
-	ModelID      string                  `json:"modelId,omitempty"`
-	ChannelIDs   []string                `json:"channelIds,omitempty"`
-	ToolIDs      []string                `json:"toolIds,omitempty"`
-	SkillIDs     []string                `json:"skillIds,omitempty"`
-	AvatarColor  string                  `json:"avatarColor,omitempty"`
-	System       bool                    `json:"system,omitempty"`
-	Status       string                  `json:"status"`
-	WorkspaceDir string                  `json:"workspaceDir"`
-	Env          map[string]string       `json:"env,omitempty"`        // per-agent env vars
-	Heartbeat    *config.HeartbeatConfig `json:"heartbeat,omitempty"`  // built-in heartbeat config
-	ToolPolicy   json.RawMessage         `json:"toolPolicy,omitempty"` // per-agent tool permission policy
+	ID              string                  `json:"id"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description,omitempty"`
+	Model           string                  `json:"model"`
+	ModelID         string                  `json:"modelId,omitempty"`
+	FallbackModelID string                  `json:"fallbackModelId,omitempty"`
+	ChannelIDs      []string                `json:"channelIds,omitempty"`
+	ToolIDs         []string                `json:"toolIds,omitempty"`
+	SkillIDs        []string                `json:"skillIds,omitempty"`
+	AvatarColor     string                  `json:"avatarColor,omitempty"`
+	System          bool                    `json:"system,omitempty"`
+	Status          string                  `json:"status"`
+	WorkspaceDir    string                  `json:"workspaceDir"`
+	Env             map[string]string       `json:"env,omitempty"`        // per-agent env vars
+	Heartbeat       *config.HeartbeatConfig `json:"heartbeat,omitempty"`  // built-in heartbeat config
+	ToolPolicy      json.RawMessage         `json:"toolPolicy,omitempty"` // per-agent tool permission policy
 }
 
 func agentToInfo(a *agent.Agent) AgentInfo {
@@ -50,21 +51,22 @@ func agentToInfo(a *agent.Agent) AgentInfo {
 		}
 	}
 	return AgentInfo{
-		ID:           a.ID,
-		Name:         a.Name,
-		Description:  a.Description,
-		Model:        a.Model,
-		ModelID:      a.ModelID,
-		ChannelIDs:   chIDs,
-		ToolIDs:      a.ToolIDs,
-		SkillIDs:     a.SkillIDs,
-		AvatarColor:  a.AvatarColor,
-		System:       a.System,
-		Status:       a.Status,
-		WorkspaceDir: a.WorkspaceDir,
-		Env:          a.Env,
-		Heartbeat:    a.Heartbeat,
-		ToolPolicy:   a.ToolPolicyRaw,
+		ID:              a.ID,
+		Name:            a.Name,
+		Description:     a.Description,
+		Model:           a.Model,
+		ModelID:         a.ModelID,
+		FallbackModelID: a.FallbackModelID,
+		ChannelIDs:      chIDs,
+		ToolIDs:         a.ToolIDs,
+		SkillIDs:        a.SkillIDs,
+		AvatarColor:     a.AvatarColor,
+		System:          a.System,
+		Status:          a.Status,
+		WorkspaceDir:    a.WorkspaceDir,
+		Env:             a.Env,
+		Heartbeat:       a.Heartbeat,
+		ToolPolicy:      a.ToolPolicyRaw,
 	}
 }
 
@@ -81,15 +83,16 @@ func (h *agentHandler) List(c *gin.Context) {
 // Create POST /api/agents — supports both legacy and new format
 func (h *agentHandler) Create(c *gin.Context) {
 	var req struct {
-		ID          string          `json:"id" binding:"required"`
-		Name        string          `json:"name" binding:"required"`
-		Description string          `json:"description"`
-		Model       string          `json:"model"`
-		ModelID     string          `json:"modelId"`
-		ToolIDs     []string        `json:"toolIds"`
-		SkillIDs    []string        `json:"skillIds"`
-		AvatarColor string          `json:"avatarColor"`
-		ToolPolicy  json.RawMessage `json:"toolPolicy"`
+		ID              string          `json:"id" binding:"required"`
+		Name            string          `json:"name" binding:"required"`
+		Description     string          `json:"description"`
+		Model           string          `json:"model"`
+		ModelID         string          `json:"modelId"`
+		FallbackModelID string          `json:"fallbackModelId"`
+		ToolIDs         []string        `json:"toolIds"`
+		SkillIDs        []string        `json:"skillIds"`
+		AvatarColor     string          `json:"avatarColor"`
+		ToolPolicy      json.RawMessage `json:"toolPolicy"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -134,15 +137,16 @@ func (h *agentHandler) Create(c *gin.Context) {
 	}
 
 	a, err := h.manager.CreateWithOpts(agent.CreateOpts{
-		ID:            req.ID,
-		Name:          req.Name,
-		Description:   req.Description,
-		Model:         model,
-		ModelID:       modelID,
-		ToolIDs:       req.ToolIDs,
-		SkillIDs:      req.SkillIDs,
-		AvatarColor:   req.AvatarColor,
-		ToolPolicyRaw: toolPolicy,
+		ID:              req.ID,
+		Name:            req.Name,
+		Description:     req.Description,
+		Model:           model,
+		ModelID:         modelID,
+		FallbackModelID: req.FallbackModelID,
+		ToolIDs:         req.ToolIDs,
+		SkillIDs:        req.SkillIDs,
+		AvatarColor:     req.AvatarColor,
+		ToolPolicyRaw:   toolPolicy,
 	})
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -209,6 +213,18 @@ func (h *agentHandler) Update(c *gin.Context) {
 					opts.Model = &pm
 				}
 			}
+		}
+	}
+	if v, ok := raw["fallbackModelId"]; ok {
+		if v == nil {
+			empty := ""
+			opts.FallbackModelID = &empty
+		} else if s, ok := v.(string); ok {
+			if s != "" && h.cfg.FindModel(s) == nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "unknown fallbackModelId: " + s})
+				return
+			}
+			opts.FallbackModelID = &s
 		}
 	}
 	if v, ok := raw["model"]; ok {
