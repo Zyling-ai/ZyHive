@@ -293,7 +293,7 @@ func (h *modelHandler) Test(c *gin.Context) {
 		} else {
 			valid, errMsg = testOpenAICompatKey(m.Provider, key, resolvedBase)
 		}
-	case "deepseek", "moonshot", "kimi", "zhipu", "glm", "minimax", "qwen", "dashscope", "openrouter", "custom", "ollama":
+	case "deepseek", "moonshot", "kimi", "zhipu", "glm", "minimax", "qwen", "dashscope", "doubao", "ark", "volcengine", "siliconflow", "openrouter", "custom", "ollama":
 		baseURL := resolvedBase
 		if baseURL == "" {
 			baseURL = defaultBaseURLForProvider(m.Provider)
@@ -370,6 +370,9 @@ var envVarForProvider = map[string]string{
 	"gemini":           "GEMINI_API_KEY",
 	"google":           "GEMINI_API_KEY",
 	"deepseek":         "DEEPSEEK_API_KEY",
+	"qwen":             "DASHSCOPE_API_KEY",
+	"doubao":           "ARK_API_KEY",
+	"siliconflow":      "SILICONFLOW_API_KEY",
 	"openrouter":       "OPENROUTER_API_KEY",
 }
 
@@ -405,6 +408,18 @@ var providerHardcodedModels = map[string][]string{
 		"qwen3-coder-plus",
 		"qwen-max",
 		"qwen-plus",
+	},
+	"doubao": {
+		"doubao-seed-1-6-250615",
+		"doubao-1-5-pro-32k-250115",
+		"doubao-1-5-thinking-pro-250415",
+		"deepseek-r1-250120",
+	},
+	"siliconflow": {
+		"deepseek-ai/DeepSeek-V3",
+		"deepseek-ai/DeepSeek-R1",
+		"Qwen/Qwen2.5-72B-Instruct",
+		"Qwen/QwQ-32B",
 	},
 }
 

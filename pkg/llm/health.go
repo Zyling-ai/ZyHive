@@ -109,7 +109,7 @@ func pingProvider(ctx context.Context, provider, apiKey, baseURL string) (bool, 
 		return pingAnthropic(ctx, apiKey, baseURL)
 	case "gemini", "google":
 		return pingGemini(ctx, apiKey, baseURL)
-	case "openai", "openai-responses", "deepseek", "moonshot", "kimi", "zhipu", "glm", "qwen", "dashscope", "openrouter", "minimax", "custom", "ollama":
+	case "openai", "openai-responses", "deepseek", "moonshot", "kimi", "zhipu", "glm", "qwen", "dashscope", "doubao", "ark", "volcengine", "siliconflow", "openrouter", "minimax", "custom", "ollama":
 		// OpenAI-compatible: /v1/chat/completions with max_tokens=1
 		return pingOpenAICompat(ctx, provider, apiKey, baseURL, defaultModelForProvider(provider))
 	}
@@ -130,6 +130,10 @@ func defaultModelForProvider(provider string) string {
 		return "glm-4.5-flash"
 	case "qwen", "dashscope":
 		return "qwen-plus"
+	case "doubao", "ark", "volcengine":
+		return "doubao-1-5-pro-32k-250115"
+	case "siliconflow":
+		return "deepseek-ai/DeepSeek-V3"
 	case "openrouter":
 		return "openai/gpt-4.1-mini"
 	case "minimax":
@@ -214,7 +218,7 @@ func pingOpenAICompat(ctx context.Context, provider, apiKey, baseURL, model stri
 		}
 	}
 	baseURL = NormalizeProviderBaseURL(provider, baseURL)
-	if !strings.Contains(baseURL, "/v1") {
+	if !strings.Contains(baseURL, "/v1") && !strings.Contains(baseURL, "/v3") && !strings.Contains(baseURL, "/v4") {
 		baseURL += "/v1"
 	}
 	payload, _ := json.Marshal(map[string]any{

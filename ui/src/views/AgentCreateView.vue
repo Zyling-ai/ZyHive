@@ -65,11 +65,17 @@
 
         <!-- 模型 -->
         <div class="form-section">
-          <div class="section-title">模型</div>
-          <el-form-item label="选择模型">
+          <div class="section-title">模型与容灾</div>
+          <el-form-item label="主用模型">
             <el-select v-model="form.modelId" placeholder="选择模型" style="width: 100%">
               <el-option v-for="m in modelList" :key="m.id"
                 :label="`${m.name}（${m.provider}）`" :value="m.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="备用容灾模型">
+            <el-select v-model="form.fallbackModelId" clearable placeholder="可选：主模型限流或故障时自动切换" style="width: 100%">
+              <el-option v-for="m in modelList.filter(x => x.id !== form.modelId)" :key="m.id"
+                :label="`🔁 ${m.name}（${m.provider}）`" :value="m.id" />
             </el-select>
           </el-form-item>
         </div>
@@ -282,6 +288,7 @@ const form = reactive({
   identity: '',
   soul: '',
   modelId: '',
+  fallbackModelId: '',
   channelIds: [] as string[],
   toolIds: [] as string[],
   skillIds: [] as string[],

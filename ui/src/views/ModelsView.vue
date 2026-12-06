@@ -40,9 +40,21 @@
           <div class="form-title">{{ providerForm.mode === 'add' ? '添加 API Key' : '编辑 ' + selectedProvider?.name }}</div>
 
           <div class="field-label">选择提供商 <span class="required">*</span></div>
+          <div class="provider-group-label">🇨🇳 国产合规 &amp; 企业内网私有化（国内直连 · 可开发票）</div>
           <div class="provider-grid">
             <button
-              v-for="p in providerMetaList" :key="p.key" type="button"
+              v-for="p in domesticProviders" :key="p.key" type="button"
+              class="provider-card" :class="{ active: providerForm.provider === p.key }"
+              @click="selectProviderType(p.key)" :disabled="providerForm.mode === 'edit'"
+            >
+              <img :src="p.logo" :alt="p.label" class="provider-logo" />
+              <span class="provider-label">{{ p.label }}</span>
+            </button>
+          </div>
+          <div class="provider-group-label" style="margin-top:10px">🌍 海外前沿模型 &amp; 自定义中转</div>
+          <div class="provider-grid">
+            <button
+              v-for="p in globalProviders" :key="p.key" type="button"
               class="provider-card" :class="{ active: providerForm.provider === p.key }"
               @click="selectProviderType(p.key)" :disabled="providerForm.mode === 'edit'"
             >
@@ -231,35 +243,44 @@ import iconCustom     from '../assets/providers/custom.svg'
 
 interface ProviderMeta {
   key: string; label: string; logo: string; baseUrl: string
+  group: 'domestic' | 'global'
   apiKeyUrl: string; apiKeyHint: string; keyFormat?: string; modelHint?: string
 }
 const providerMetaList: ProviderMeta[] = [
-  { key:'anthropic',  label:'Anthropic',   logo:iconAnthropic,  baseUrl:'https://api.anthropic.com',
-    apiKeyUrl:'https://console.anthropic.com/settings/keys',  apiKeyHint:'在 Anthropic Console 创建 API Key（支持 Prompt Caching 与扩展思考）', keyFormat:'sk-ant-api03-...' },
-  { key:'openai',     label:'OpenAI',       logo:iconOpenAI,     baseUrl:'https://api.openai.com/v1',
-    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'在 OpenAI Platform 创建 API Key（支持 GPT-5 / o3 / o4 / 4.1）', keyFormat:'sk-proj-...' },
-  { key:'openai-responses', label:'OpenAI Responses', logo:iconOpenAI, baseUrl:'https://api.openai.com/v1',
-    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'使用 OpenAI 新一代 /v1/responses 协议（原生推理摘要与缓存统计）', keyFormat:'sk-proj-...' },
-  { key:'gemini',     label:'Google Gemini', logo:iconGemini,    baseUrl:'https://generativelanguage.googleapis.com/v1beta',
-    apiKeyUrl:'https://aistudio.google.com/apikey',            apiKeyHint:'在 Google AI Studio 创建 API Key（原生支持 Gemini 2.5 / 3 思考与百万上下文）', keyFormat:'AIza...' },
-  { key:'deepseek',   label:'DeepSeek',     logo:iconDeepSeek,   baseUrl:'https://api.deepseek.com/v1',
-    apiKeyUrl:'https://platform.deepseek.com/api_keys',        apiKeyHint:'在 DeepSeek Platform 创建 API Key', keyFormat:'sk-...' },
-  { key:'kimi',       label:'Kimi',         logo:iconKimi,       baseUrl:'https://api.moonshot.cn/v1',
-    apiKeyUrl:'https://platform.moonshot.cn/console/api-keys', apiKeyHint:'在月之暗面开放平台创建 API Key', keyFormat:'sk-...' },
-  { key:'zhipu',      label:'智谱 GLM',     logo:iconZhipu,      baseUrl:'https://open.bigmodel.cn/api/paas/v4',
-    apiKeyUrl:'https://open.bigmodel.cn/usercenter/apikeys',   apiKeyHint:'在智谱 AI 开放平台获取 API Key', keyFormat:'随机字符串' },
-  { key:'minimax',    label:'MiniMax',      logo:iconMiniMax,    baseUrl:'https://api.minimax.chat/v1',
-    apiKeyUrl:'https://platform.minimax.io/user-center/basic-information/interface-key', apiKeyHint:'在 MiniMax 平台获取 API Key', keyFormat:'eyJ...' },
-  { key:'qwen',       label:'通义千问',     logo:iconQwen,       baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    apiKeyUrl:'https://dashscope.console.aliyun.com/apiKey',   apiKeyHint:'在阿里云 DashScope 控制台获取', keyFormat:'sk-...' },
-  { key:'openrouter', label:'OpenRouter',   logo:iconOpenRouter, baseUrl:'https://openrouter.ai/api/v1',
-    apiKeyUrl:'https://openrouter.ai/keys',                    apiKeyHint:'在 OpenRouter 创建 API Key，可访问数百个模型', keyFormat:'sk-or-v1-...' },
-  { key:'ollama',     label:'Ollama (本地)', logo:iconCustom,     baseUrl:'http://localhost:11434',
-    apiKeyUrl:'https://ollama.com',                            apiKeyHint:'Ollama 本地服务，无需 API Key。需先运行 ollama serve',
+  // 国产合规 & 企业私有化（优先展示，贴合中文企业合规与发票采购需求）
+  { key:'deepseek',   label:'DeepSeek',     logo:iconDeepSeek,   baseUrl:'https://api.deepseek.com/v1', group:'domestic',
+    apiKeyUrl:'https://platform.deepseek.com/api_keys',        apiKeyHint:'DeepSeek 官方开放平台（高性价比中文推理与自动化，支持 Prompt 缓存）', keyFormat:'sk-...' },
+  { key:'qwen',       label:'阿里通义千问',   logo:iconQwen,       baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1', group:'domestic',
+    apiKeyUrl:'https://dashscope.console.aliyun.com/apiKey',   apiKeyHint:'阿里云百炼 DashScope 控制台获取（支持企业对公结算与专票）', keyFormat:'sk-...' },
+  { key:'doubao',     label:'火山方舟（豆包）', logo:iconCustom,   baseUrl:'https://ark.cn-beijing.volces.com/api/v3', group:'domestic',
+    apiKeyUrl:'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey', apiKeyHint:'字节跳动火山方舟平台获取 API Key（支持豆包 Seed / DeepSeek 满血版，企业 SLA 保障）', keyFormat:'xxxxxxxx-xxxx-...' },
+  { key:'zhipu',      label:'智谱 GLM',     logo:iconZhipu,      baseUrl:'https://open.bigmodel.cn/api/paas/v4', group:'domestic',
+    apiKeyUrl:'https://open.bigmodel.cn/usercenter/apikeys',   apiKeyHint:'智谱 AI 开放平台获取 API Key（支持 GLM-4.6 / 4.5 与中文公文场景）', keyFormat:'随机字符串' },
+  { key:'kimi',       label:'月之暗面 Kimi', logo:iconKimi,       baseUrl:'https://api.moonshot.cn/v1', group:'domestic',
+    apiKeyUrl:'https://platform.moonshot.cn/console/api-keys', apiKeyHint:'月之暗面开放平台获取 API Key（支持 Kimi K2 超长文档分析）', keyFormat:'sk-...' },
+  { key:'minimax',    label:'MiniMax',      logo:iconMiniMax,    baseUrl:'https://api.minimax.chat/v1', group:'domestic',
+    apiKeyUrl:'https://platform.minimax.io/user-center/basic-information/interface-key', apiKeyHint:'MiniMax 开放平台获取 API Key（百万上下文）', keyFormat:'eyJ...' },
+  { key:'siliconflow', label:'硅基流动',     logo:iconCustom,     baseUrl:'https://api.siliconflow.cn/v1', group:'domestic',
+    apiKeyUrl:'https://cloud.siliconflow.cn/account/ak',       apiKeyHint:'硅基流动平台获取 API Key（一站式聚合 DeepSeek / Qwen 等国内开源模型）', keyFormat:'sk-...' },
+  { key:'ollama',     label:'Ollama / 内网私有化', logo:iconCustom, baseUrl:'http://localhost:11434', group:'domestic',
+    apiKeyUrl:'https://ollama.com',                            apiKeyHint:'公司内网本地部署（Ollama / vLLM），数据完全不出企业内网，无需外部 API Key',
     keyFormat:'（留空即可）', modelHint:'nomic-embed-text / mxbai-embed-large' },
-  { key:'custom',     label:'自定义',       logo:iconCustom,     baseUrl:'',
-    apiKeyUrl:'',                                               apiKeyHint:'填写任意 OpenAI-compatible 接口地址和 API Key' },
+  // 海外前沿模型 & 自定义中转
+  { key:'anthropic',  label:'Anthropic',   logo:iconAnthropic,  baseUrl:'https://api.anthropic.com', group:'global',
+    apiKeyUrl:'https://console.anthropic.com/settings/keys',  apiKeyHint:'Anthropic Console 创建 API Key（支持 Claude 4 Prompt Caching 与扩展思考）', keyFormat:'sk-ant-api03-...' },
+  { key:'openai',     label:'OpenAI',       logo:iconOpenAI,     baseUrl:'https://api.openai.com/v1', group:'global',
+    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'OpenAI Platform 创建 API Key（支持 GPT-5 / o3 / o4 / 4.1）', keyFormat:'sk-proj-...' },
+  { key:'openai-responses', label:'OpenAI Responses', logo:iconOpenAI, baseUrl:'https://api.openai.com/v1', group:'global',
+    apiKeyUrl:'https://platform.openai.com/api-keys',          apiKeyHint:'OpenAI 新一代 /v1/responses 协议（原生推理摘要与缓存统计）', keyFormat:'sk-proj-...' },
+  { key:'gemini',     label:'Google Gemini', logo:iconGemini,    baseUrl:'https://generativelanguage.googleapis.com/v1beta', group:'global',
+    apiKeyUrl:'https://aistudio.google.com/apikey',            apiKeyHint:'Google AI Studio 创建 API Key（原生支持 Gemini 2.5 / 3 思考与百万上下文）', keyFormat:'AIza...' },
+  { key:'openrouter', label:'OpenRouter',   logo:iconOpenRouter, baseUrl:'https://openrouter.ai/api/v1', group:'global',
+    apiKeyUrl:'https://openrouter.ai/keys',                    apiKeyHint:'OpenRouter 统一网关，一个 Key 访问全球数百款模型', keyFormat:'sk-or-v1-...' },
+  { key:'custom',     label:'自定义 / vLLM 中转', logo:iconCustom, baseUrl:'', group:'global',
+    apiKeyUrl:'',                                               apiKeyHint:'填写企业自建 OneAPI / NewAPI / vLLM / LiteLLM 等 OpenAI 兼容网关地址' },
 ]
+const domesticProviders = providerMetaList.filter(p => p.group === 'domestic')
+const globalProviders = providerMetaList.filter(p => p.group === 'global')
 const providerMetaMap = Object.fromEntries(providerMetaList.map(p => [p.key, p]))
 
 function getProviderLogo(key: string)  { return providerMetaMap[key]?.logo  || iconCustom }
@@ -324,7 +345,7 @@ function openAddProvider() {
   selectedProvider.value = null
   providerTestResult.value = null
   probedModels.value = []; selectedProbed.value = []; probeError.value = ''
-  Object.assign(providerForm, { mode:'add', provider:'anthropic', name:'', apiKey:'', baseUrl:'', showRelay:false })
+  Object.assign(providerForm, { mode:'add', provider:'deepseek', name:'', apiKey:'', baseUrl:'', showRelay:false })
 }
 
 function openEditProvider(p: ProviderEntry) {
@@ -636,7 +657,8 @@ async function deleteModel(m: ModelEntry) {
 .probed-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
 
 /* Provider 网格 */
-.provider-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
+.provider-group-label { font-size: 12px; font-weight: 600; color: #475569; margin: 6px 0 6px; }
+.provider-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
 .provider-card {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 8px 4px; border: 1.5px solid var(--el-border-color); border-radius: 8px;
