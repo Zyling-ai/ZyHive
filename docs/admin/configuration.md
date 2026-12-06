@@ -1,6 +1,6 @@
 # 配置
 
-ZyHive `26.12.1v1` 的当前配置 schema 为 `configVersion: 3`。服务通过 `--config FILE` 或 `AIPANEL_CONFIG` 指定配置；未指定时命令行默认查找 `aipanel.json`。安装器生成的文件名是 `zyhive.json`。
+ZyHive `26.12.6v1` 的当前配置 schema 为 `configVersion: 3`。服务通过 `--config FILE` 或 `AIPANEL_CONFIG` 指定配置；未指定时命令行默认查找 `aipanel.json`。安装器生成的文件名是 `zyhive.json`。
 
 ![ZyHive 本地数据布局](../assets/diagrams/data-layout.svg)
 
