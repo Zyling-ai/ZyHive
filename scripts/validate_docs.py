@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-CURRENT_VERSION = "26.12.1v1"
+CURRENT_VERSION = "26.12.6v1"
 
 REQUIRED_FILES = [
     ROOT / "README.md",

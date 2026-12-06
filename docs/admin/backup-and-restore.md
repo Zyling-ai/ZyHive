@@ -1,6 +1,6 @@
 # 备份与恢复
 
-`26.12.1v1` 提供 CLI 备份。归档格式为 gzip 压缩 tar，首项是 `manifest.json`，每个文件记录 SHA-256、大小、权限和修改时间。它提供完整性检查与路径防护，但**不提供加密**。
+`26.12.6v1` 提供 CLI 备份。归档格式为 gzip 压缩 tar，首项是 `manifest.json`，每个文件记录 SHA-256、大小、权限和修改时间。它提供完整性检查与路径防护，但**不提供加密**。
 
 ![ZyHive 备份与恢复流程](../assets/diagrams/backup-restore.svg)
 

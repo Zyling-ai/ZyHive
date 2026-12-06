@@ -1,6 +1,6 @@
 # 安全加固
 
-ZyHive `26.12.1v1` 是单机、自托管 Beta。加固目标是缩小单机暴露面和凭据泄露面，不应宣称已经具备企业级隔离、HA 或 RBAC。
+ZyHive `26.12.6v1` 是单机、自托管 Beta。加固目标是缩小单机暴露面和凭据泄露面，不应宣称已经具备企业级隔离、HA 或 RBAC。
 
 ![ZyHive 信任边界](../assets/diagrams/trust-boundaries.svg)
 
@@ -46,7 +46,7 @@ stat -f '%Sp %N' /etc/zyhive/zyhive.json 2>/dev/null || \
 但默认 `ZYHIVE_VERIFY_SIGNATURE=0`，即**发布者签名验证并非强制**。高信任环境应安装 `cosign` 并执行：
 
 ```bash
-ZYHIVE_VERSION=26.12.1v1 \
+ZYHIVE_VERSION=26.12.6v1 \
 ZYHIVE_VERIFY_SIGNATURE=1 \
 bash /tmp/zyhive-install.sh --verify-signature
 ```
@@ -73,7 +73,7 @@ chmod 600 /secure/path/zyhive-backup.tar.gz
 
 ## Accepted Risks
 
-`26.12.1v1` 明确保留以下已接受风险，部署评审必须记录：
+`26.12.6v1` 明确保留以下已接受风险，部署评审必须记录：
 
 1. 默认 Shell / Process 能力保持可用。Agent 可能在宿主上执行命令、访问网络和读取其运行账户可访问的文件；实验沙箱不等于完整 OS 隔离。
 2. 目标规划上下文继续允许携带管理 Token。该 Token 可能进入第三方模型请求、会话或日志；使用该功能需接受凭据外发风险并准备轮换。
