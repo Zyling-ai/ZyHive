@@ -1,6 +1,6 @@
 # 安装 ZyHive
 
-> 适用于 `26.12.1v1`。支持 Linux / macOS 的 `amd64` 与 `arm64`；不提供 Windows 和 32 位 ARM 正式安装包。
+> 适用于 `26.12.6v1`。支持 Linux / macOS 的 `amd64` 与 `arm64`；不提供 Windows 和 32 位 ARM 正式安装包。
 
 ## 安装前
 
