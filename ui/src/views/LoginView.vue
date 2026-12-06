@@ -18,7 +18,7 @@
           </svg>
         </div>
         <h1 class="login-title">引巢 · ZyHive</h1>
-        <p class="login-sub">zyling AI 团队操作系统</p>
+        <p class="login-sub">企业数字员工与 AI 接入中枢 · 单文件私有化部署</p>
       </div>
 
       <!-- 表单 -->

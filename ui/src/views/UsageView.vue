@@ -48,6 +48,10 @@
           />
         </el-select>
         <el-button :loading="loading" :icon="Refresh" @click="load">刷新</el-button>
+        <el-radio-group :model-value="currency" size="small" @update:model-value="(v: any) => setCurrency(v)">
+          <el-radio-button value="CNY">¥ 人民币</el-radio-button>
+          <el-radio-button value="USD">$ 美元</el-radio-button>
+        </el-radio-group>
       </el-space>
     </div>
 
@@ -66,8 +70,8 @@
         <div class="stat-value">{{ fmtTokens(summary.output_tokens ?? 0) }}</div>
       </div>
       <div class="stat-card highlight">
-        <div class="stat-label">预计花费 (USD)</div>
-        <div class="stat-value">${{ (summary.total_cost ?? 0).toFixed(4) }}</div>
+        <div class="stat-label">估算费用（{{ currency === 'CNY' ? '人民币参考' : 'USD' }}）</div>
+        <div class="stat-value">{{ formatEstimatedCost(summary.total_cost, 4) }}</div>
       </div>
     </div>
 
@@ -127,8 +131,8 @@
           :formatter="(r: any) => fmtTokens(r.input_tokens)" />
         <el-table-column prop="output_tokens" label="输出 Token" width="110"
           :formatter="(r: any) => fmtTokens(r.output_tokens)" />
-        <el-table-column prop="cost" label="费用 (USD)" width="110"
-          :formatter="(r: any) => '$' + (r.cost ?? 0).toFixed(5)" />
+        <el-table-column prop="cost" :label="`估算费用 (${currency})`" width="120"
+          :formatter="(r: any) => formatEstimatedCost(r.cost, 5)" />
       </el-table>
       <div class="table-pagination">
         <el-pagination
@@ -151,12 +155,15 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { usageApi, agents as agentsApi, sessions as sessionsApi, type SessionSummary } from '../api'
+import { useCurrencyDisplay } from '../composables/useCurrencyDisplay'
 import * as echarts from 'echarts/core'
 import { LineChart, PieChart, BarChart } from 'echarts/charts'
 import {
   GridComponent, TooltipComponent, LegendComponent, DataZoomComponent
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+
+const { currency, setCurrency, formatEstimatedCost } = useCurrencyDisplay()
 
 echarts.use([LineChart, PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
