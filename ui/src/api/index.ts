@@ -28,7 +28,7 @@ api.interceptors.response.use(
 // ── Types ────────────────────────────────────────────────────────────────
 
 export interface ToolPolicy {
-  profile?: 'full' | 'coding' | 'messaging' | 'minimal'
+  profile?: 'full' | 'coding' | 'messaging' | 'minimal' | 'readonly' | 'office' | 'business'
   allow?: string[]
   deny?: string[]
   // F-01 (26.5.12v1): tools listed here trigger human approval before running.
@@ -47,6 +47,7 @@ export interface AgentInfo {
   description?: string
   model: string
   modelId?: string
+  fallbackModelId?: string
   channelIds?: string[]
   toolIds?: string[]
   skillIds?: string[]
@@ -507,7 +508,7 @@ export function chatSSE(agentId: string, message: string, onEvent: (ev: any) => 
           try {
             const data = JSON.parse(trimmed.slice(6))
             onEvent(data)
-            if (data.type === 'done' || data.type === 'error') return
+            if (data.type === 'done' || data.type === 'error' || data.type === 'cancelled') return
           } catch {}
         }
       }
@@ -518,6 +519,23 @@ export function chatSSE(agentId: string, message: string, onEvent: (ev: any) => 
     }
   })
   return ctrl
+}
+
+// Stop an active generation on the server immediately (real-time harness cancellation).
+export async function stopChat(agentId: string, sessionId: string): Promise<{ ok: boolean; stopped: boolean }> {
+  const res = await api.post<{ ok: boolean; stopped: boolean }>(`/agents/${encodeURIComponent(agentId)}/chat/stop`, { sessionId })
+  return res.data
+}
+
+// Manually compact older messages in a session (like /compact in mainstream harnesses).
+export async function compactSession(agentId: string, sessionId: string): Promise<{
+  ok: boolean
+  compacted: boolean
+  tokensBefore: number
+  tokensAfter: number
+}> {
+  const res = await api.post(`/agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/compact`)
+  return res.data
 }
 
 // Resume an existing generation by subscribing to the session's broadcaster.
@@ -554,7 +572,7 @@ export function resumeSSE(agentId: string, sessionId: string, onEvent: (ev: any)
           try {
             const data = JSON.parse(trimmed.slice(6))
             onEvent(data)
-            if (data.type === 'done' || data.type === 'error' || data.type === 'idle') return
+            if (data.type === 'done' || data.type === 'error' || data.type === 'cancelled' || data.type === 'idle') return
           } catch {}
         }
       }
@@ -1049,6 +1067,48 @@ export const runsApi = {
   get: (id: string) => api.get<RunDetail>(`/runs/${encodeURIComponent(id)}`),
   trace: (id: string) => api.get<{ runId: string; traceId: string; spans: OTelSpan[] }>(`/runs/${encodeURIComponent(id)}/trace`),
   retry: (id: string) => api.post<{ ok: boolean; taskId: string; agentId: string; retriedFrom: string }>(`/runs/${encodeURIComponent(id)}/retry`),
+}
+
+// ── Enterprise Zero-Code HTTP Business Connectors ──────────────────────────────
+
+export interface EnterpriseConnectorParam {
+  name: string
+  type: string
+  description: string
+  required?: boolean
+  default?: string
+}
+
+export interface EnterpriseConnector {
+  id: string
+  name: string
+  description: string
+  category?: string
+  method: string
+  url: string
+  headers?: Record<string, string>
+  params?: EnterpriseConnectorParam[]
+  bodyTemplate?: string
+  allowPrivateNetwork?: boolean
+  readOnly?: boolean
+  timeoutSec?: number
+  enabled: boolean
+  status?: string
+  toolName?: string
+}
+
+export const connectorsApi = {
+  list: () => api.get<{ connectors: EnterpriseConnector[] }>('/connectors'),
+  create: (data: Partial<EnterpriseConnector>) =>
+    api.post<{ connector: EnterpriseConnector }>('/connectors', data),
+  update: (id: string, data: Partial<EnterpriseConnector>) =>
+    api.patch<{ connector: EnterpriseConnector }>(`/connectors/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => api.delete(`/connectors/${encodeURIComponent(id)}`),
+  test: (id: string, params: Record<string, any> = {}) =>
+    api.post<{ status: string; latencyMs: number; output: string; error?: string }>(
+      `/connectors/${encodeURIComponent(id)}/test`,
+      { params }
+    ),
 }
 
 export default api
