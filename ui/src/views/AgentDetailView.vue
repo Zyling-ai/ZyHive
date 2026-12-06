@@ -989,11 +989,11 @@
             <el-form :model="channelForm" label-width="120px">
               <el-form-item label="类型" required>
                 <el-select v-model="channelForm.type" style="width: 100%">
-                  <el-option label="Telegram" value="telegram" />
-                  <el-option label="飞书 / Lark" value="feishu" />
-                  <el-option label="Web 聊天页" value="web" />
-                  <el-option label="iMessage" value="imessage" />
-                  <el-option label="WhatsApp" value="whatsapp" />
+                  <el-option label="💼 企业微信（WeCom）" value="wecom" />
+                  <el-option label="🔵 钉钉（DingTalk）" value="dingtalk" />
+                  <el-option label="🪶 飞书 / Lark" value="feishu" />
+                  <el-option label="🌐 Web 聊天页" value="web" />
+                  <el-option label="✈️ Telegram" value="telegram" />
                 </el-select>
               </el-form-item>
               <el-form-item label="名称" required>
@@ -1074,6 +1074,53 @@
                 </el-form-item>
                 <el-form-item label="页面标题">
                   <el-input v-model="channelForm.webTitle" placeholder="AI 助手" />
+                </el-form-item>
+              </template>
+
+              <!-- WeCom (企业微信) channel -->
+              <template v-if="channelForm.type === 'wecom'">
+                <el-form-item label="回调地址">
+                  <div class="channel-url-preview">
+                    <span class="channel-url-text">{{ enterpriseCallbackUrl('wecom', agentId, channelEditingId || pendingChannelId) }}</span>
+                    <el-button size="small" link @click="copyUrl(enterpriseCallbackUrl('wecom', agentId, channelEditingId || pendingChannelId))">复制</el-button>
+                  </div>
+                </el-form-item>
+                <el-form-item label="CorpID" required>
+                  <el-input v-model="channelForm.corpId" placeholder="wwxxxxxxxxxxxxxxxx" />
+                </el-form-item>
+                <el-form-item label="应用 AgentID" required>
+                  <el-input v-model="channelForm.wecomAgentId" placeholder="例如 1000002" />
+                </el-form-item>
+                <el-form-item label="应用 Secret" :required="!channelEditingId">
+                  <el-input v-model="channelForm.corpSecret" type="password" show-password placeholder="留空则保持原有密钥" />
+                </el-form-item>
+                <el-form-item label="回调 Token" :required="!channelEditingId">
+                  <el-input v-model="channelForm.wecomToken" type="password" show-password placeholder="企业微信接收消息 Token" />
+                </el-form-item>
+                <el-form-item label="EncodingAESKey" :required="!channelEditingId">
+                  <el-input v-model="channelForm.encodingAESKey" type="password" show-password placeholder="43 位加解密密钥" />
+                </el-form-item>
+                <el-form-item label="成员白名单">
+                  <el-input v-model="channelForm.allowedFrom" placeholder="企微成员 UserID（逗号分隔，留空默认全员可用）" />
+                </el-form-item>
+              </template>
+
+              <!-- DingTalk (钉钉) channel -->
+              <template v-if="channelForm.type === 'dingtalk'">
+                <el-form-item label="回调地址">
+                  <div class="channel-url-preview">
+                    <span class="channel-url-text">{{ enterpriseCallbackUrl('dingtalk', agentId, channelEditingId || pendingChannelId) }}</span>
+                    <el-button size="small" link @click="copyUrl(enterpriseCallbackUrl('dingtalk', agentId, channelEditingId || pendingChannelId))">复制</el-button>
+                  </div>
+                </el-form-item>
+                <el-form-item label="AppSecret" :required="!channelEditingId">
+                  <el-input v-model="channelForm.appSecret" type="password" show-password placeholder="用于校验钉钉回调 sign 请求头" />
+                </el-form-item>
+                <el-form-item label="AppKey（可选）">
+                  <el-input v-model="channelForm.appId" placeholder="便于标识钉钉应用" />
+                </el-form-item>
+                <el-form-item label="员工白名单">
+                  <el-input v-model="channelForm.allowedFrom" placeholder="钉钉 staffId（逗号分隔，留空默认全员可用）" />
                 </el-form-item>
               </template>
 
@@ -1491,8 +1538,10 @@ interface SidebarItem {
 // 规范化 source：把后端返回的 source 字段（或从 session ID 前缀推断）映射为标准值
 function normalizeSource(raw: string | undefined, sessionId: string): string {
   const s = (raw || '').toLowerCase()
-  if (s === 'feishu' || s === 'telegram' || s === 'web') return s
+  if (s === 'feishu' || s === 'telegram' || s === 'web' || s === 'wecom' || s === 'dingtalk') return s
   // 兜底：从 ID 前缀推断（后端老数据可能没 source）
+  if (sessionId.startsWith('wecom-')) return 'wecom'
+  if (sessionId.startsWith('dingtalk-')) return 'dingtalk'
   if (sessionId.startsWith('feishu-')) return 'feishu'
   if (sessionId.startsWith('tg-')) return 'telegram'
   if (sessionId.startsWith('web-')) return 'web'
@@ -1501,6 +1550,8 @@ function normalizeSource(raw: string | undefined, sessionId: string): string {
 
 // 当 session 没有 title 时，根据 ID 前缀生成友好标签
 function sessionLabelFromId(id: string): string {
+  if (id.startsWith('wecom-')) return '企业微信 · ' + id.slice(6, 16)
+  if (id.startsWith('dingtalk-')) return '钉钉会话 · ' + id.slice(9, 19)
   if (id.startsWith('feishu-')) {
     const rest = id.slice(7)
     return '飞书聊天 · ' + (rest.length > 10 ? rest.slice(0, 8) + '…' : rest)
@@ -1525,12 +1576,16 @@ function cleanTitleForSidebar(raw: string | undefined, source: string): string {
 // source → tag 配置映射（label/type/class）
 interface SourceTagCfg { label: string; type: 'primary' | 'success' | 'warning' | 'info' | 'danger'; className: string }
 const SOURCE_TAG_PANEL: SourceTagCfg    = { label: '面板', type: 'info',    className: 'tag-panel' }
+const SOURCE_TAG_WECOM: SourceTagCfg    = { label: '企微', type: 'success', className: 'tag-wecom' }
+const SOURCE_TAG_DINGTALK: SourceTagCfg = { label: '钉钉', type: 'primary', className: 'tag-dingtalk' }
 const SOURCE_TAG_FEISHU: SourceTagCfg   = { label: '飞书', type: 'primary', className: 'tag-feishu' }
 const SOURCE_TAG_TELEGRAM: SourceTagCfg = { label: 'TG',   type: 'success', className: 'tag-telegram' }
 const SOURCE_TAG_WEB: SourceTagCfg      = { label: 'Web',  type: 'warning', className: 'tag-web' }
 
 function sourceTag(source: string): SourceTagCfg {
   switch (source) {
+    case 'wecom':    return SOURCE_TAG_WECOM
+    case 'dingtalk': return SOURCE_TAG_DINGTALK
     case 'feishu':   return SOURCE_TAG_FEISHU
     case 'telegram': return SOURCE_TAG_TELEGRAM
     case 'web':      return SOURCE_TAG_WEB
@@ -1540,6 +1595,8 @@ function sourceTag(source: string): SourceTagCfg {
 // 渠道主色（用于侧边栏左侧色条与小圆点）
 function sourceColor(source: string): string {
   switch (source) {
+    case 'wecom':    return '#07c160'
+    case 'dingtalk': return '#0089ff'
     case 'feishu':   return '#6366f1'
     case 'telegram': return '#10b981'
     case 'web':      return '#f59e0b'
@@ -2353,7 +2410,7 @@ const pendingChannelId = ref('')  // pre-generated id for new web channel
 const channelSaving = ref(false)
 const testingChannelId = ref('')
 const channelForm = ref({
-  type: 'telegram',
+  type: 'wecom',
   name: '',
   enabled: true,
   botToken: '',
@@ -2365,6 +2422,11 @@ const channelForm = ref({
   appSecret: '',
   encryptKey: '',
   verificationToken: '',
+  corpId: '',
+  corpSecret: '',
+  wecomAgentId: '',
+  wecomToken: '',
+  encodingAESKey: '',
 })
 
 // ── Token inline validation ────────────────────────────────────────────────
@@ -2426,6 +2488,10 @@ function webChatUrl(aid: string, chId?: string): string {
     : `${window.location.origin}/chat/${aid}`
 }
 
+function enterpriseCallbackUrl(kind: 'wecom' | 'dingtalk', aid: string, chId: string): string {
+  return `${window.location.origin}/${kind}/callback/${aid}/${chId}`
+}
+
 function copyUrl(url: string) {
   navigator.clipboard.writeText(url).then(() => ElMessage.success('链接已复制'))
 }
@@ -2449,9 +2515,9 @@ function genChannelId(type: string) {
 function openAddChannel() {
   channelEditingId.value = ''
   const defaultName = agent.value?.name || ''
-  pendingChannelId.value = genChannelId('telegram') // default, updated on type change
+  pendingChannelId.value = genChannelId('wecom')
   channelForm.value = {
-    type: 'telegram',
+    type: 'wecom',
     name: defaultName,
     enabled: true,
     botToken: '',
@@ -2463,6 +2529,11 @@ function openAddChannel() {
     appSecret: '',
     encryptKey: '',
     verificationToken: '',
+    corpId: '',
+    corpSecret: '',
+    wecomAgentId: '',
+    wecomToken: '',
+    encodingAESKey: '',
   }
   tokenCheckState.value = { loading: false, status: '' }
   channelDialogVisible.value = true
@@ -2479,10 +2550,15 @@ function openEditChannel(row: ChannelEntry) {
     webPassword: '',  // password always cleared on edit for security
     webWelcome: row.config?.welcomeMsg || '',
     webTitle: row.config?.title || '',
-    appId: row.config?.appId || '',
+    appId: row.config?.appId || row.config?.appKey || '',
     appSecret: '',    // secret always cleared on edit for security
     encryptKey: '',
     verificationToken: '',
+    corpId: row.config?.corpId || '',
+    corpSecret: '',
+    wecomAgentId: row.config?.agentId || '',
+    wecomToken: '',
+    encodingAESKey: '',
   }
   tokenCheckState.value = { loading: false, status: '' }
   channelDialogVisible.value = true
@@ -2512,6 +2588,17 @@ async function saveChannelDialog() {
       if (channelForm.value.appSecret) newConfig.appSecret = channelForm.value.appSecret
       if (channelForm.value.encryptKey) newConfig.encryptKey = channelForm.value.encryptKey
       if (channelForm.value.verificationToken) newConfig.verificationToken = channelForm.value.verificationToken
+      if (channelForm.value.allowedFrom) newConfig.allowedFrom = channelForm.value.allowedFrom
+    } else if (channelForm.value.type === 'wecom') {
+      if (channelForm.value.corpId) newConfig.corpId = channelForm.value.corpId
+      if (channelForm.value.corpSecret) newConfig.corpSecret = channelForm.value.corpSecret
+      if (channelForm.value.wecomAgentId) newConfig.agentId = channelForm.value.wecomAgentId
+      if (channelForm.value.wecomToken) newConfig.token = channelForm.value.wecomToken
+      if (channelForm.value.encodingAESKey) newConfig.encodingAESKey = channelForm.value.encodingAESKey
+      if (channelForm.value.allowedFrom) newConfig.allowedFrom = channelForm.value.allowedFrom
+    } else if (channelForm.value.type === 'dingtalk') {
+      if (channelForm.value.appSecret) newConfig.appSecret = channelForm.value.appSecret
+      if (channelForm.value.appId) newConfig.appKey = channelForm.value.appId
       if (channelForm.value.allowedFrom) newConfig.allowedFrom = channelForm.value.allowedFrom
     }
 

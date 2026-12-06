@@ -254,6 +254,13 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 		channels.POST("/:id/test", channelH.Test)
 	}
 
+	// Enterprise Chinese office channels (WeCom / DingTalk) webhooks + org-wide overview
+	entChH := &enterpriseChannelHandler{cfg: cfg, manager: mgr, pool: pool}
+	v1.GET("/channels/overview", entChH.Overview)
+	r.POST("/dingtalk/callback/:agentId/:channelId", entChH.DingTalkCallback)
+	r.GET("/wecom/callback/:agentId/:channelId", entChH.WeComVerify)
+	r.POST("/wecom/callback/:agentId/:channelId", entChH.WeComCallback)
+
 	// Tool/capability registry
 	toolH := &toolHandler{cfg: cfg, configPath: configFilePath}
 	toolsGroup := v1.Group("/tools")
