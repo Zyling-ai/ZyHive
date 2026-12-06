@@ -7,9 +7,15 @@
           SQLite WAL 持久化运行账本 · 每次模型推理、工具调用、上下文压缩的耗时瀑布图与 OpenTelemetry 导出
         </p>
       </div>
-      <el-button size="small" :loading="loading" @click="loadRuns">
-        <el-icon><Refresh /></el-icon> 刷新
-      </el-button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <el-radio-group :model-value="currency" size="small" @update:model-value="(v: any) => setCurrency(v)">
+          <el-radio-button value="CNY">¥ CNY</el-radio-button>
+          <el-radio-button value="USD">$ USD</el-radio-button>
+        </el-radio-group>
+        <el-button size="small" :loading="loading" @click="loadRuns">
+          <el-icon><Refresh /></el-icon> 刷新
+        </el-button>
+      </div>
     </div>
 
     <!-- KPI Cards -->
@@ -38,8 +44,8 @@
         </div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">估算成本</div>
-        <div class="kpi-value">${{ stats.totalCostUsd.toFixed(4) }}</div>
+        <div class="kpi-label">估算成本（{{ currency }}）</div>
+        <div class="kpi-value">{{ formatEstimatedCost(stats.totalCostUsd, 4) }}</div>
         <div class="kpi-sub">
           输入 {{ formatTokens(stats.totalInputTokens) }} / 输出 {{ formatTokens(stats.totalOutputTokens) }}
         </div>
@@ -113,9 +119,9 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="成本" width="85">
+      <el-table-column :label="`成本 (${currency})`" width="96">
         <template #default="{ row }">
-          <span class="mono">${{ row.costUsd.toFixed(4) }}</span>
+          <span class="mono">{{ formatEstimatedCost(row.costUsd, 4) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="耗时" width="90">
@@ -284,6 +290,9 @@ import {
   type RunStep,
   type RunSummaryStats,
 } from '../api'
+import { useCurrencyDisplay } from '../composables/useCurrencyDisplay'
+
+const { currency, setCurrency, formatEstimatedCost } = useCurrencyDisplay()
 
 const loading = ref(false)
 const runs = ref<DurableRun[]>([])

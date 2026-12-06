@@ -1,7 +1,7 @@
 <template>
   <HubLayout
-    title="团队"
-    subtitle="管理 AI 成员、组织协作关系、通讯录与目标规划"
+    title="数字团队"
+    subtitle="管理部门数字员工、岗位安全权限、汇报协作图谱与业务目标"
     :tabs="tabs"
     default-tab="members"
   >
@@ -22,8 +22,8 @@ const TeamView = defineAsyncComponent(() => import('./TeamView.vue'))
 const GoalsView = defineAsyncComponent(() => import('./GoalsView.vue'))
 
 const tabs: HubTab[] = [
-  { key: 'members', label: 'AI 成员' },
-  { key: 'network', label: '关系与通讯录' },
-  { key: 'goals', label: '目标规划' },
+  { key: 'members', label: '数字员工' },
+  { key: 'network', label: '组织关系与通讯录' },
+  { key: 'goals', label: '业务目标' },
 ]
 </script>

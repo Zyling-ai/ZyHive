@@ -84,13 +84,25 @@
         <span style="font-size: 12px; color: #64748b; margin-left: 8px;">这是所有成员的权限上限，成员策略只能进一步收紧</span>
       </template>
 
-      <el-form label-width="90px" size="default" style="max-width: 680px;">
+      <el-form label-width="96px" size="default" style="max-width: 720px;">
+        <el-form-item label="岗位预设">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <el-button size="small" plain @click="applyGlobalPreset('readonly')">🛡️ 只读咨询岗</el-button>
+            <el-button size="small" plain @click="applyGlobalPreset('office')">💼 办公文秘岗</el-button>
+            <el-button size="small" plain @click="applyGlobalPreset('business')">🏢 业务集成岗（含 ERP/CRM）</el-button>
+            <el-button size="small" plain @click="applyGlobalPreset('coding')">💻 研发运维岗</el-button>
+          </div>
+        </el-form-item>
+
         <el-form-item label="Profile">
-          <el-select v-model="globalPolicy.profile" placeholder="不限制（full）" style="width: 260px;" clearable>
-            <el-option label="full — 不限制（默认）" value="full" />
-            <el-option label="coding — 文件+命令+Agent+记忆" value="coding" />
-            <el-option label="messaging — 仅消息+Sessions" value="messaging" />
-            <el-option label="minimal — 仅 send_message + 记忆" value="minimal" />
+          <el-select v-model="globalPolicy.profile" placeholder="不限制（full）" style="width: 320px;" clearable>
+            <el-option label="full — 全量能力（默认不限制）" value="full" />
+            <el-option label="readonly — 只读咨询（仅读文件/知识库/记忆，零写入）" value="readonly" />
+            <el-option label="office — 办公文秘（读写文档+项目+联网+发送文件，禁命令）" value="office" />
+            <el-option label="business — 业务集成（办公+企业 biz__* 接口+MCP，禁命令）" value="business" />
+            <el-option label="coding — 研发运维（文件+命令+Agent+记忆）" value="coding" />
+            <el-option label="messaging — 仅消息+会话" value="messaging" />
+            <el-option label="minimal — 仅发送消息+记忆" value="minimal" />
           </el-select>
         </el-form-item>
 
@@ -381,6 +393,31 @@ async function loadGlobalPolicy() {
     globalPolicy.deny = p?.deny ? [...p.deny] : []
     globalPolicy.ask = p?.ask ? [...p.ask] : []
   } catch {}
+}
+
+function applyGlobalPreset(kind: 'readonly' | 'office' | 'business' | 'coding') {
+  if (kind === 'readonly') {
+    globalPolicy.profile = 'readonly'
+    globalPolicy.allow = []
+    globalPolicy.deny = ['group:runtime', 'write', 'edit']
+    globalPolicy.ask = []
+  } else if (kind === 'office') {
+    globalPolicy.profile = 'office'
+    globalPolicy.allow = []
+    globalPolicy.deny = ['group:runtime']
+    globalPolicy.ask = ['send_message', 'send_file']
+  } else if (kind === 'business') {
+    globalPolicy.profile = 'business'
+    globalPolicy.allow = []
+    globalPolicy.deny = ['group:runtime']
+    globalPolicy.ask = ['group:biz', 'send_message']
+  } else {
+    globalPolicy.profile = 'coding'
+    globalPolicy.allow = []
+    globalPolicy.deny = []
+    globalPolicy.ask = ['exec']
+  }
+  ElMessage.info('已填充岗位策略预设，点击「保存全局策略」生效')
 }
 
 function addGlobalTag(type: 'allow' | 'deny' | 'ask') {

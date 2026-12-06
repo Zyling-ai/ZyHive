@@ -1381,10 +1381,22 @@
             </el-card>
 
             <el-form label-width="90px" size="default">
+              <el-form-item label="岗位预设">
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <el-button size="small" plain @click="applyAgentPolicyPreset('readonly')">🛡️ 只读咨询岗</el-button>
+                  <el-button size="small" plain @click="applyAgentPolicyPreset('office')">💼 办公文秘岗</el-button>
+                  <el-button size="small" plain @click="applyAgentPolicyPreset('business')">🏢 业务集成岗</el-button>
+                  <el-button size="small" plain @click="applyAgentPolicyPreset('coding')">💻 研发运维岗</el-button>
+                </div>
+              </el-form-item>
+
               <el-form-item label="Profile">
-                <el-select v-model="toolPolicyForm.profile" placeholder="继承全局（不限制）" style="width: 260px;" clearable>
-                  <el-option label="full — 不限制（默认）" value="full" />
-                  <el-option label="coding — 文件+命令+Agent+记忆" value="coding" />
+                <el-select v-model="toolPolicyForm.profile" placeholder="继承全局（不限制）" style="width: 320px;" clearable>
+                  <el-option label="full — 全量能力（默认不限制）" value="full" />
+                  <el-option label="readonly — 只读咨询（仅读知识库与记忆）" value="readonly" />
+                  <el-option label="office — 办公文秘（文档/联网/项目，禁命令）" value="office" />
+                  <el-option label="business — 业务集成（含 biz__* / MCP，禁命令）" value="business" />
+                  <el-option label="coding — 研发运维（文件+命令+Agent+记忆）" value="coding" />
                   <el-option label="messaging — 仅消息+Sessions" value="messaging" />
                   <el-option label="minimal — 仅 send_message + 记忆" value="minimal" />
                 </el-select>
@@ -2123,6 +2135,19 @@ function loadToolPolicy() {
     deny: p?.deny ? [...p.deny] : [],
     ask: p?.ask ? [...p.ask] : [],
   }
+}
+
+function applyAgentPolicyPreset(kind: 'readonly' | 'office' | 'business' | 'coding') {
+  if (kind === 'readonly') {
+    toolPolicyForm.value = { profile: 'readonly', allow: [], deny: ['group:runtime'], ask: [] }
+  } else if (kind === 'office') {
+    toolPolicyForm.value = { profile: 'office', allow: [], deny: ['group:runtime'], ask: ['send_message'] }
+  } else if (kind === 'business') {
+    toolPolicyForm.value = { profile: 'business', allow: [], deny: ['group:runtime'], ask: ['group:biz'] }
+  } else {
+    toolPolicyForm.value = { profile: 'coding', allow: [], deny: [], ask: ['exec'] }
+  }
+  ElMessage.info('已填充岗位权限预设，点击「保存」生效')
 }
 
 function addToolPolicyTag(type: 'allow' | 'deny' | 'ask') {

@@ -1,7 +1,7 @@
 <template>
   <HubLayout
-    title="知识"
-    subtitle="团队共享项目工作区与可复用 Agent 技能库"
+    title="企业知识"
+    subtitle="公司规章制度、产品资料共享空间与岗位标准化 SOP 技能库"
     :tabs="tabs"
     default-tab="projects"
   >
@@ -20,7 +20,7 @@ const ProjectsView = defineAsyncComponent(() => import('./ProjectsView.vue'))
 const SkillsView = defineAsyncComponent(() => import('./SkillsView.vue'))
 
 const tabs: HubTab[] = [
-  { key: 'projects', label: '共享项目' },
-  { key: 'skills', label: '技能库' },
+  { key: 'projects', label: '共享知识与项目' },
+  { key: 'skills', label: '岗位 SOP 技能库' },
 ]
 </script>
