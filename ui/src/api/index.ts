@@ -206,6 +206,27 @@ export const channels = {
   test: (id: string) => api.post<{ valid: boolean }>(`/channels/${id}/test`),
 }
 
+export interface ChannelOverviewItem {
+  agentId: string
+  agentName: string
+  avatarColor?: string
+  channelId: string
+  name: string
+  type: string
+  enabled: boolean
+  status: string
+  callbackUrl?: string
+  config: Record<string, string>
+}
+
+export const channelsOverviewApi = {
+  get: () => api.get<{
+    baseUrl: string
+    counts: Record<string, number>
+    channels: ChannelOverviewItem[]
+  }>('/channels/overview'),
+}
+
 // Per-agent channel config — each member manages its own bot tokens
 export const agentChannels = {
   list: (agentId: string) => api.get<ChannelEntry[]>(`/agents/${agentId}/channels`),
