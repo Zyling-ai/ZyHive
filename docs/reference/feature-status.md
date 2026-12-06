@@ -16,19 +16,20 @@
 | --- | --- | --- |
 | 单机自托管与 5 工作台界面 | macOS/Linux 零 CGO 二进制，内嵌 Vue 3 五大工作台（工作台/团队/自动化/知识/设置），Token 路由守卫与浏览器安全响应头 | 仅 `amd64`、`arm64`；不是多租户或 HA |
 | 安装与服务管理 | 一键安装；systemd/launchd；用户目录和无服务模式 | 默认校验 SHA-256；签名身份验证需显式开启并安装 `cosign` |
-| AI 成员与团队模板 | 多成员 CRUD、一键团队模板（研究/内容运营/开发测试）；独立 IDENTITY、SOUL、模型、工作区、记忆、技能、渠道 | 首次启动还会确保内置 `__config__` 与默认 `main` 成员存在 |
-| 现代化多模型引擎 | Provider/Model 注册表与 2026 模型目录；Anthropic（Prompt Caching + Extended Thinking）、OpenAI（Responses API + 推理模型）、Google Gemini、DeepSeek、Ollama 等 | 必须配置真实可用凭据或本机 Ollama；模型是否支持工具调用取决于模型本身 |
-| 对话与会话 | Web SSE 流式对话、Prompt 前缀缓存拆分、模型自适应摘要压缩、会话持久化、断线续传、缓存感知用量记录 | 同一会话同一时间只运行一个任务 |
-| 持久化 Run 引擎与 OTel Trace | 纯 Go SQLite（WAL）持久化 Run / Step / Checkpoint，重启崩溃恢复、瀑布图追踪界面、失败重试与 OpenTelemetry GenAI Trace 导出 | 数据位于本地 `{agentsDir}/.runs/runs.db`，仍受单机磁盘边界约束 |
+| AI 成员与企业部门模板 | 多成员 CRUD、6 大中国企业部门一键模板（行政人力/财务法务/销售客服/外贸供应链/研发运维/品牌新媒体），自动初始化 `IDENTITY.md`/`SOUL.md`、岗位权限与 SOP 技能 | 首次启动还会确保内置 `__config__` 与默认 `main` 成员存在 |
+| 现代化多模型引擎与容灾 | Provider/Model 注册表；国产合规（DeepSeek、通义千问、火山方舟豆包、智谱 GLM、Kimi、MiniMax、硅基流动、Ollama 内网私有化）与海外前沿模型（Anthropic/OpenAI Responses/Gemini）；成员级备用模型自动故障转移 | 必须配置真实可用凭据或本机 Ollama；模型是否支持工具调用取决于模型本身 |
+| 主流 Harness 对话与会话 | Web SSE 流式对话、实时服务端停止（`POST /api/agents/:id/chat/stop` + `Esc`）、手动 `/compact` 压缩、悬浮 `/` 指令菜单、历史回溯、折叠思考流、对话内实时审批卡、`edit` Diff 预览、Prompt 缓存拆分与命中徽章 | 同一会话同一时间只运行一个任务 |
+| 企业系统双向接入 | 零代码 HTTP 业务连接器（`/api/connectors` → `biz__<id>`，支持 `group:biz` 治理与内网放行）、OpenAI 兼容企业网关（`/v1/models`、`/v1/chat/completions`）、事件触发 Webhook（`/api/webhooks/trigger/:agentId`）与企业知识批量导入 | 网关与 Webhook 统一走管理员 Bearer Token 鉴权；连接器访问内网需显式勾选 `allowPrivateNetwork` |
+| 持久化 Run 引擎与 OTel Trace | 纯 Go SQLite（WAL）持久化 Run / Step / Checkpoint（含 failover/cancelled 状态），重启崩溃恢复、瀑布图追踪界面、失败重试与 OpenTelemetry GenAI Trace 导出 | 数据位于本地 `{agentsDir}/.runs/runs.db`，仍受单机磁盘边界约束 |
 | 双向 MCP 互操作 | MCP Client（stdio 最小环境隔离 + SSRF 防护 Streamable HTTP）动态挂载 `mcp__<server>__<tool>`；ZyHive MCP Server（`POST /api/mcp`） | 外部 MCP 工具统一受 `ToolPolicy`（含 `group:mcp`）、审批与审计治理；本机 HTTP 端点需显式 `allowLocalhost` |
 | 开放 Agent Skills | 原生支持开放 `SKILL.md`（YAML frontmatter + `scripts/` + `references/`）与渐进披露 `INDEX.md`，向后兼容旧 `skill.json` | 技能文本不提升工具权限，不能绕过全局 `deny` |
 | 工作区与记忆 | 文件读写、分层记忆、索引、检索与自动整理 | 自动整理依赖模型；数据位于本机持久目录 |
 | 团队协作 | 关系图、共享项目、受关系约束的成员派遣、子任务回传 | 不是分布式工作流引擎；权限和失败处理仍由管理员负责 |
-| 工具治理 | 动态工具（含 MCP）、全局与成员两层策略、Profile、`allow/deny/ask`、统一审批与工具审计 | 成员策略只能收紧全局策略；审批不可用时 `ask` 默认拒绝 |
+| 工具治理与企业岗位预设 | 动态工具（含 MCP 与 `biz__*`）、全局与成员两层策略、4 档企业岗位预设（`readonly`/`office`/`business`/`coding`）、`allow/deny/ask`、统一审批与工具审计 | 成员策略只能收紧全局策略；审批不可用时 `ask` 默认拒绝 |
 | Cron | Cron 表达式、固定间隔、一次性 `at`、时区、重叠保护、运行记录 | 中断后存在副作用不确定的 occurrence 标记为“待确认”，不会自动重放 |
-| 渠道 | Telegram、飞书、严格隔离的公开 Web 聊天（独立无私密信息系统提示）；成员级渠道配置 | 需要第三方凭据与网络；公开入口默认关闭工具并限制速率 |
+| 企业办公渠道 | 企业微信（AES-256-CBC 加密回调）、钉钉（HMAC-SHA256 签名回调）、飞书（免公网长连接）、Telegram、严格隔离的公开 Web 聊天与全公司办公渠道总览中心（`/api/channels/overview`） | 需要第三方凭据与网络；公开入口默认关闭工具并限制速率 |
 | 通讯录 | 联系人、群档案、来源自动建档、跨成员聚合与头像 | 自动数据来自消息来源，仍需人工校验与治理 |
-| 目标、用量与日志 | Goal/里程碑基础 CRUD、用量统计、运行追踪、系统日志与工具审计视图 | 高级甘特与模型规划助手属于 Labs；费用是估算，不是 Provider 账单 |
+| 目标、费用、用量与日志 | Goal/里程碑基础 CRUD、人民币（`¥`）/美元（`$`）估算费用切换、4 步企业上线清单仪表盘、运行追踪、系统日志与工具审计视图 | 高级甘特与模型规划助手属于 Labs；费用为参考汇率估算，不是 Provider 实际账单 |
 | 备份与恢复 | 版本化 `tar.gz`、manifest、SHA-256、分阶段替换与失败时尝试回滚 | 多目录恢复不是断电原子事务，仍需定期做真实恢复演练 |
 | 在线更新 | 下载验证、替换、健康确认与自动回滚 | 依赖 GitHub/安装端点和本机服务管理能力 |
 | Agent CLI | 面向成员、会话、Cron、目标、项目、审批等资源的 JSON CLI | 是 REST API 瘦客户端，需要服务器地址与管理员 Token |
