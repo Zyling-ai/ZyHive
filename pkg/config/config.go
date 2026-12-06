@@ -35,10 +35,11 @@ type Config struct {
 	Providers     []ProviderEntry `json:"providers,omitempty"` // API Key 注册表（每个厂商一条）
 	Models        []ModelEntry    `json:"models"`              // global model registry
 	Channels      []ChannelEntry  `json:"channels"`            // global channel registry
-	Tools         []ToolEntry      `json:"tools"`                // global capability registry (API keys etc.)
-	Skills        []SkillEntry     `json:"skills"`               // installed skills
-	MCPServers    []MCPServerEntry `json:"mcpServers,omitempty"` // external MCP tool servers (stdio / Streamable HTTP)
-	Auth          AuthConfig       `json:"auth"`
+	Tools                []ToolEntry                `json:"tools"`                          // global capability registry (API keys etc.)
+	Skills               []SkillEntry               `json:"skills"`                         // installed skills
+	MCPServers           []MCPServerEntry           `json:"mcpServers,omitempty"`           // external MCP tool servers (stdio / Streamable HTTP)
+	EnterpriseConnectors []EnterpriseConnectorEntry `json:"enterpriseConnectors,omitempty"` // zero-code ERP/CRM/OA HTTP business connectors
+	Auth                 AuthConfig                 `json:"auth"`
 	// ToolPolicyRaw is stored as raw JSON and interpreted by the tools package to avoid import cycles.
 	ToolPolicyRaw json.RawMessage `json:"toolPolicy,omitempty"` // global tool allow/deny/profile
 
@@ -264,6 +265,34 @@ type MCPServerEntry struct {
 	TimeoutSec     int               `json:"timeoutSec,omitempty"`     // per-call timeout (default 30s)
 	Enabled        bool              `json:"enabled"`
 	Status         string            `json:"status,omitempty"` // "ok" | "error" | "untested"
+}
+
+// ConnectorParam describes one named input parameter for an EnterpriseConnectorEntry.
+type ConnectorParam struct {
+	Name        string `json:"name"`
+	Type        string `json:"type,omitempty"` // "string" | "number" | "boolean"
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+// EnterpriseConnectorEntry defines a zero-code HTTP business API connector
+// (e.g. ERP order lookup, CRM customer profile, OA approval query) exposed to
+// agents as a governed `biz__<id>` tool.
+type EnterpriseConnectorEntry struct {
+	ID                  string            `json:"id"`
+	Name                string            `json:"name"`
+	Description         string            `json:"description,omitempty"`
+	Category            string            `json:"category,omitempty"` // "erp" | "crm" | "oa" | "kb" | "custom"
+	Method              string            `json:"method"`             // "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+	URL                 string            `json:"url"`                // supports {{param}} interpolation
+	Headers             map[string]string `json:"headers,omitempty"`
+	Params              []ConnectorParam  `json:"params,omitempty"`
+	BodyTemplate        string            `json:"bodyTemplate,omitempty"`        // JSON body template with {{param}} placeholders
+	AllowPrivateNetwork bool              `json:"allowPrivateNetwork,omitempty"` // opt-in for corporate intranet/LAN systems
+	ReadOnly            bool              `json:"readOnly,omitempty"`
+	TimeoutSec          int               `json:"timeoutSec,omitempty"` // default 15s
+	Enabled             bool              `json:"enabled"`
+	Status              string            `json:"status,omitempty"` // "ok" | "error" | "untested"
 }
 
 // AgentConfig is the on-disk config.json per agent. References global entries by ID.

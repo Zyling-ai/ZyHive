@@ -78,20 +78,30 @@ func CompactIfNeeded(store *Store, sessionID string,
 
 // Compact performs context compaction on a session:
 //  1. Reads all messages from JSONL
-//  2. Keeps the last KeepTurns turns unchanged
+//  2. Keeps the last 20 turns unchanged
 //  3. Summarizes everything before the boundary via LLM
 //  4. Writes a CompactionEntry to JSONL
 //  5. Updates tokenEstimate in sessions.json
 func Compact(ctx context.Context, store *Store, sessionID string, callLLM func(ctx context.Context, systemPrompt, userMsg string) (string, error), workspaceDir string) error {
-	const keepTurns = 20
+	_, err := CompactWithKeep(ctx, store, sessionID, callLLM, workspaceDir, 20)
+	return err
+}
+
+// CompactWithKeep performs context compaction keeping the most recent keepTurns
+// messages verbatim (clamped to >= 2). Returns compacted=true when older
+// messages were summarized, or compacted=false when history is already short.
+func CompactWithKeep(ctx context.Context, store *Store, sessionID string, callLLM func(ctx context.Context, systemPrompt, userMsg string) (string, error), workspaceDir string, keepTurns int) (bool, error) {
+	if keepTurns < 2 {
+		keepTurns = 2
+	}
 
 	snapshot, err := store.compactionSnapshot(sessionID)
 	if err != nil {
-		return fmt.Errorf("read history: %w", err)
+		return false, fmt.Errorf("read history: %w", err)
 	}
 	msgs := snapshot.Messages
 	if len(msgs) <= keepTurns {
-		return nil // nothing to compact
+		return false, nil // nothing to compact
 	}
 
 	// Split: old (to summarize) + recent (to keep)
@@ -143,15 +153,15 @@ Be factual and preserve technical details. Reply with just the summary, no pream
 			UpdatedAt:    nowMs(),
 		}
 		if err := store.saveCompactionState(sessionID, state); err != nil {
-			return fmt.Errorf("save compaction intent: %w", err)
+			return false, fmt.Errorf("save compaction intent: %w", err)
 		}
 		summary, err = callLLM(ctx, systemPrompt, sb.String())
 		if err != nil {
-			return fmt.Errorf("llm summarize: %w", err)
+			return false, fmt.Errorf("llm summarize: %w", err)
 		}
 		summary = strings.TrimSpace(summary)
 		if summary == "" {
-			return fmt.Errorf("empty summary from LLM")
+			return false, fmt.Errorf("empty summary from LLM")
 		}
 	}
 	summary = strings.TrimSpace(summary)
@@ -174,10 +184,10 @@ Be factual and preserve technical details. Reply with just the summary, no pream
 		UpdatedAt:    nowMs(),
 	}
 	if err := store.saveCompactionState(sessionID, state); err != nil {
-		return fmt.Errorf("save prepared compaction: %w", err)
+		return false, fmt.Errorf("save prepared compaction: %w", err)
 	}
 	if err := store.commitCompaction(sessionID, state, keepTurns); err != nil {
-		return fmt.Errorf("commit compaction: %w", err)
+		return false, fmt.Errorf("commit compaction: %w", err)
 	}
 
 	log.Printf("[compaction] session %s: %d → %d tokens, summary: %d chars",
@@ -190,7 +200,7 @@ Be factual and preserve technical details. Reply with just the summary, no pream
 		}
 	}
 
-	return nil
+	return true, nil
 }
 
 type sessionGeneration struct {

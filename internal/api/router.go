@@ -126,11 +126,13 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 
 	// Chat (streaming SSE) — background worker architecture
 	chatH := &chatHandler{cfg: cfg, manager: mgr, projectMgr: projectMgr, subagentMgr: subagentMgr, workerPool: workerPool, usageStore: usageStore, budgetStore: budgetStore, mcpMgr: mcpMgr, runStore: runStore}
-	agents.POST("/:id/chat", chatH.Chat)                // enqueue + stream
-	agents.GET("/:id/chat/stream", chatH.StreamSession) // reconnect: subscribe to broadcaster
-	agents.GET("/:id/chat/status", chatH.SessionStatus) // poll status
-	agents.GET("/:id/sessions", chatH.ListSessions)
-	agents.GET("/:id/sessions/:sid", chatH.GetSession)
+	agents.POST("/:id/chat", chatH.Chat)                           // enqueue + stream
+	agents.POST("/:id/chat/stop", chatH.StopChat)                  // real-time cancel active turn
+	agents.GET("/:id/chat/stream", chatH.StreamSession)            // reconnect: subscribe to broadcaster
+	agents.GET("/:id/chat/status", chatH.SessionStatus)            // poll status
+	agents.GET("/:id/sessions", chatH.ListSessions)                // list sessions
+	agents.GET("/:id/sessions/:sid", chatH.GetSession)             // get session messages
+	agents.POST("/:id/sessions/:sid/compact", chatH.CompactSession) // manual context compaction
 
 	notifyH := &notifyHandler{botCtrl: botCtrl}
 	agents.POST("/:id/notify", notifyH.Notify) // proactive Telegram notification with session context
@@ -261,6 +263,17 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 		toolsGroup.PATCH("/:id", toolH.Update)
 		toolsGroup.DELETE("/:id", toolH.Delete)
 		toolsGroup.POST("/:id/test", toolH.Test)
+	}
+
+	// Enterprise zero-code HTTP connectors (ERP / CRM / OA / internal systems)
+	connH := &connectorHandler{cfg: cfg, cfgPath: configFilePath}
+	connectorsGroup := v1.Group("/connectors")
+	{
+		connectorsGroup.GET("", connH.List)
+		connectorsGroup.POST("", connH.Create)
+		connectorsGroup.PATCH("/:id", connH.Update)
+		connectorsGroup.DELETE("/:id", connH.Delete)
+		connectorsGroup.POST("/:id/test", connH.Test)
 	}
 
 	// MCP Client registry & ZyHive MCP Server (Streamable HTTP)
