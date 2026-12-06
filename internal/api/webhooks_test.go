@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Zyling-ai/zyhive/pkg/agent"
 	"github.com/Zyling-ai/zyhive/pkg/subagent"
@@ -60,5 +62,21 @@ func TestWebhookTrigger_SyncAndAsync(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"accepted":true`) {
 		t.Fatalf("async webhook status=%d body=%s", w.Code, w.Body.String())
+	}
+	// Wait for the background subagent task to finish writing its state file before TempDir cleanup.
+	var asyncResp struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &asyncResp); err != nil || asyncResp.TaskID == "" {
+		t.Fatalf("missing taskId in async webhook response: %s", w.Body.String())
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if task, ok := subMgr.Get(asyncResp.TaskID); ok && string(task.Status) == "done" {
+			// Brief pause so the manager's post-status persist completes before TempDir RemoveAll.
+			time.Sleep(20 * time.Millisecond)
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
