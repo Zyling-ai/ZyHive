@@ -239,6 +239,20 @@ func LookupModel(model string) ModelCapabilities {
 			InputPer1M: 0.10, OutputPer1M: 0.10,
 		}
 
+	// ── Volcengine Ark / Doubao (火山方舟 / 豆包) ─────────────────────────
+	case strings.Contains(id, "doubao-seed"), strings.Contains(id, "doubao-1-5-thinking"):
+		return ModelCapabilities{
+			ContextWindow: 256_000, MaxOutputTokens: 32_768,
+			SupportsTools: true, SupportsVision: true, SupportsThinking: true, SupportsPromptCache: true,
+			InputPer1M: 0.12, OutputPer1M: 0.30, CacheReadPer1M: 0.03, CacheWritePer1M: 0.12,
+		}
+	case strings.Contains(id, "doubao"):
+		return ModelCapabilities{
+			ContextWindow: 128_000, MaxOutputTokens: 16_384,
+			SupportsTools: true, SupportsVision: strings.Contains(id, "vision"), SupportsPromptCache: true,
+			InputPer1M: 0.11, OutputPer1M: 0.28, CacheReadPer1M: 0.03, CacheWritePer1M: 0.11,
+		}
+
 	// ── MiniMax M1 / M2 ──────────────────────────────────────────────────
 	case strings.Contains(id, "minimax-m2"), strings.Contains(id, "minimax-m1"):
 		return ModelCapabilities{

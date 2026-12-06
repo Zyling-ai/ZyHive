@@ -187,6 +187,23 @@
                       :disabled="!agentModelId"
                     >保存</el-button>
                   </div>
+                  <!-- 备用容灾模型（企业高可用自动故障转移） -->
+                  <div style="display:flex; align-items:center; gap:10px; margin-top:4px">
+                    <el-select
+                      v-model="agentFallbackModelId"
+                      placeholder="备用容灾模型（可选：主模型限流或超时自动无缝切换）"
+                      clearable
+                      style="width: 300px"
+                    >
+                      <el-option
+                        v-for="m in modelList.filter(x => x.id !== agentModelId)"
+                        :key="m.id"
+                        :label="`🔁 ${m.name || m.model}（${m.provider}）`"
+                        :value="m.id"
+                      />
+                    </el-select>
+                    <span style="font-size:12px;color:#94a3b8">主模型异常时自动接管</span>
+                  </div>
                   <!-- 选中了不支持工具的模型时显示警告 -->
                   <el-alert
                     v-if="selectedModelNoTools"
@@ -1916,6 +1933,7 @@ function providerHealthTip(ph: ProviderHealth): string {
 const modelList = ref<ModelEntry[]>([])
 const modelsLoaded = ref(false)
 const agentModelId = ref('')
+const agentFallbackModelId = ref('')
 const agentModelSaving = ref(false)
 // 当前选中的模型是否不支持工具调用
 const selectedModelNoTools = computed(() => {
@@ -2834,6 +2852,7 @@ async function loadModels() {
       const matched = modelList.value.find(m => m.provider + '/' + m.model === agent.value?.model || m.id === agent.value?.model)
       agentModelId.value = matched?.id || ''
     }
+    agentFallbackModelId.value = agent.value?.fallbackModelId || ''
   } catch {
     modelList.value = []
   } finally {
@@ -2859,9 +2878,12 @@ async function saveAgentModel() {
   if (!agentModelId.value) return
   agentModelSaving.value = true
   try {
-    const res = await agentsApi.update(agentId, { modelId: agentModelId.value })
+    const res = await agentsApi.update(agentId, {
+      modelId: agentModelId.value,
+      fallbackModelId: agentFallbackModelId.value || '',
+    })
     agent.value = res.data
-    ElMessage.success('模型已更新')
+    ElMessage.success('模型与容灾设置已更新')
   } catch {
     ElMessage.error('更新失败')
   } finally {

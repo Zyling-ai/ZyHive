@@ -380,6 +380,10 @@ func defaultBaseURLForProvider(provider string) string {
 		return "https://api.minimax.chat/v1"
 	case "qwen", "dashscope":
 		return "https://dashscope.aliyuncs.com/compatible-mode/v1"
+	case "doubao", "ark", "volcengine":
+		return "https://ark.cn-beijing.volces.com/api/v3"
+	case "siliconflow":
+		return "https://api.siliconflow.cn/v1"
 	case "openrouter":
 		return "https://openrouter.ai/api/v1"
 	case "ollama":
