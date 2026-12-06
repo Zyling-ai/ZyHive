@@ -336,8 +336,10 @@ func providerDisplayName(provider string) string {
 		"kimi":             "月之暗面 (Kimi)",
 		"minimax":          "MiniMax",
 		"qwen":             "阿里通义千问",
-		"ollama":     "Ollama（本机）",
-		"custom":     "自定义",
+		"doubao":           "火山方舟（豆包）",
+		"siliconflow":      "硅基流动",
+		"ollama":           "Ollama（内网私有化）",
+		"custom":           "自定义",
 	}
 	if n, ok := names[provider]; ok {
 		return n

@@ -283,6 +283,21 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 		connectorsGroup.POST("/:id/test", connH.Test)
 	}
 
+	// Enterprise event webhook trigger (OA / ERP / 宜搭 / 简道云 → ZyHive agent)
+	whH := &webhookHandler{manager: mgr, pool: pool, subagentMgr: subagentMgr}
+	v1.POST("/webhooks/trigger/:agentId", whH.Trigger)
+
+	// OpenAI-compatible Enterprise Gateway (/v1/models, /v1/chat/completions)
+	// Allows any existing ERP/OA/BI/Python/Java/Dify/n8n system to invoke ZyHive
+	// agents through standard OpenAI SDKs using the panel Bearer token.
+	oaiH := &openAIGatewayHandler{manager: mgr, pool: pool}
+	oaiV1 := r.Group("/v1")
+	oaiV1.Use(authMiddleware(cfg.Auth.Token))
+	{
+		oaiV1.GET("/models", oaiH.ListModels)
+		oaiV1.POST("/chat/completions", oaiH.ChatCompletions)
+	}
+
 	// MCP Client registry & ZyHive MCP Server (Streamable HTTP)
 	mcpH := newMCPHandler(cfg, configFilePath, mcpMgr, mgr, pool, subagentMgr)
 	v1.POST("/mcp", mcpH.ServeMCP)
@@ -493,7 +508,7 @@ func RegisterRoutes(r *gin.Engine, cfg *config.Config, cfgPath string, mgr *agen
 		fileServer := http.FileServer(http.FS(uiFS))
 		r.NoRoute(func(c *gin.Context) {
 			path := c.Request.URL.Path
-			if !strings.HasPrefix(path, "/api") && !strings.HasPrefix(path, "/ws") {
+			if !strings.HasPrefix(path, "/api") && !strings.HasPrefix(path, "/ws") && !strings.HasPrefix(path, "/v1/") {
 				f, err := uiFS.Open(strings.TrimPrefix(path, "/"))
 				if err == nil {
 					f.Close()

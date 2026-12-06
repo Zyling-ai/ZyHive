@@ -77,6 +77,8 @@ const router = createRouter({
     { path: '/tasks', redirect: { path: '/automation', query: { tab: 'tasks' } } },
     { path: '/cron', redirect: { path: '/automation', query: { tab: 'cron' } } },
     { path: '/config/channels', redirect: { path: '/automation', query: { tab: 'channels' } } },
+    { path: '/enterprise', redirect: { path: '/automation', query: { tab: 'enterprise' } } },
+    { path: '/connectors', redirect: { path: '/automation', query: { tab: 'enterprise' } } },
     { path: '/projects', redirect: { path: '/knowledge', query: { tab: 'projects' } } },
     { path: '/skills', redirect: { path: '/knowledge', query: { tab: 'skills' } } },
     { path: '/config/skills', redirect: { path: '/knowledge', query: { tab: 'skills' } } },

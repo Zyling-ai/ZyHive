@@ -33,6 +33,8 @@ describe('converged 5-workbench router and auth guard', () => {
       ['/usage', '/settings', 'usage'],
       ['/traces', '/settings', 'traces'],
       ['/runs', '/automation', 'runs'],
+      ['/enterprise', '/automation', 'enterprise'],
+      ['/connectors', '/automation', 'enterprise'],
       ['/tool-audit', '/settings', 'audit'],
       ['/logs', '/settings', 'logs'],
       ['/dashboard', '/', 'overview'],

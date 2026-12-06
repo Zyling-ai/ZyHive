@@ -153,6 +153,10 @@ func NewClient(provider, baseURL string) Client {
 		return NewMinimaxClient(baseURL)
 	case "qwen", "dashscope":
 		return NewQwenClient(baseURL)
+	case "doubao", "ark", "volcengine":
+		return NewDoubaoClient(baseURL)
+	case "siliconflow":
+		return NewSiliconFlowClient(baseURL)
 	case "openrouter":
 		return NewOpenRouterClient(baseURL)
 	case "ollama":
