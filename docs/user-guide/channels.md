@@ -1,6 +1,6 @@
 # 消息渠道
 
-> 分类：成员级 Telegram、飞书和 Web 为 **Stable 核心**。新增渠道类型暂停；iMessage、WhatsApp 和全局渠道注册表不应视为稳定可用能力。
+> 分类：成员级 **企业微信（WeCom）**、**钉钉（DingTalk）**、**飞书**、**Web 网页客服** 与 **Telegram** 为 **Stable 核心**。可通过「自动化与接入 → 办公渠道」统一管理全公司成员绑定；iMessage、WhatsApp 和旧版全局渠道注册表不应视为稳定可用能力。
 
 ![渠道到统一会话的链路](../assets/diagrams/channel-flow.svg)
 
@@ -56,23 +56,35 @@ Web 渠道保存标题、欢迎语、可选密码和 enabled 状态，生成 `/c
 
 公开接口和安全限制详见[设置、更新与公开聊天](settings-update-public-chat.md)。
 
-## 5. 会话、记忆和推送
+## 5. 企业微信（WeCom）与钉钉（DingTalk）
 
-渠道消息最终进入与管理聊天相同的成员 Runner、会话存储、工具策略、审批和用量记录。会话索引的 `source` 标记 `telegram|feishu|web`，对话管理页按来源筛选。
+针对国内传统企业高频使用的两大办公平台，ZyHive 提供零外部 SDK 依赖的纯 Go 原生回调实现：
+
+- **企业微信（WeCom 自建应用）**：
+  - 回调地址：`GET / POST /wecom/callback/:agentId/:channelId`
+  - 使用官方 SHA-1 `msg_signature` 验签与 AES-256-CBC（32 字节 PKCS#7 填充 + CorpID 校验）解密；收到消息立即返回 `"success"`（满足企微 5 秒超时要求），异步执行数字员工推理并通过 `qyapi.weixin.qq.com` 推送回复。
+  - 必填项：`corpId`、`agentId`、`corpSecret`、`token`、`encodingAESKey`；可选 `allowedFrom`（企微 UserID 逗号分隔，留空默认全员可用）。
+- **钉钉（DingTalk 企业内部/群机器人）**：
+  - 回调地址：`POST /dingtalk/callback/:agentId/:channelId`
+  - 自动校验 `timestamp`（±1 小时重放窗口）与 `sign`（HMAC-SHA256 恒定时间比对），异步推理后通过钉钉 `sessionWebhook`（严格限定 `https://*.dingtalk.com` 防止 SSRF）以 Markdown 格式回复。
+  - 必填项：`appSecret`；可选 `allowedFrom`（钉钉 `staffId` 逗号分隔）。
+
+管理员可在「自动化与接入 → 办公渠道」（`GET /api/channels/overview`）查看全公司所有成员的渠道绑定状态并一键复制回调地址。
+
+## 6. 会话、记忆和推送
+
+渠道消息最终进入与管理聊天相同的成员 Runner、会话存储、工具策略、审批和用量记录。会话索引的 `source` 标记 `wecom|dingtalk|feishu|telegram|web`，对话管理页按来源筛选。
 
 `delivery.mode=announce` 的 Cron 会尝试用成员渠道主动通知；`send_message`/`send_file` 也要求目标渠道已配置且运行。工具审批在渠道 turn 中同样生效；无人处理或审批服务不可用时默认拒绝，不会因来自 Bot 而自动放行。
 
-## 6. 兼容页与真实限制
+## 7. 兼容接口与真实限制
 
-侧栏没有“消息通道”，但路由 `/config/channels` 和 `/api/channels` 仍保留全局注册表兼容页，界面甚至列出 iMessage/WhatsApp。该页不是当前稳定配置入口：
+旧版 `/api/channels` 全局注册表仅保留接口兼容，界面已升级为「企业办公渠道中心」（聚焦成员级渠道）：
 
-- 全局 `channels[]` 与成员 `channels[]` 是两份数据。
-- 稳定运行链路使用成员级 Telegram、飞书和 Web。
-- iMessage/WhatsApp 没有可依赖的完整连接实现，不能用“测试成功”作为可交付依据。
+- 稳定运行链路统一使用成员级企业微信、钉钉、飞书、Web 与 Telegram。
+- iMessage/WhatsApp 没有可依赖的完整连接实现，界面已下线相关入口。
 
-不要同时在全局页和成员详情维护同一个 Bot。迁移旧配置后，以成员详情看到并能真实收发为准。
-
-## 7. 故障排查
+## 8. 故障排查
 
 1. 看成员渠道卡片的 enabled、status 和测试结果。
 2. Telegram 检查 Token 重复与待授权用户；飞书按固定错误类型补权限、事件和发布。

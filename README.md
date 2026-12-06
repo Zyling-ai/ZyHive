@@ -23,11 +23,14 @@ curl -fsSL https://install.zyling.ai/install | bash
 
 ## 你可以用它做什么
 
-- **5 大收敛工作台**：围绕 `工作台`、`团队`、`自动化`、`知识`、`设置` 组织日常协作（所有旧路径自动兼容重定向），内置一键团队模板快速启动；
-- **2026 现代化多模型引擎**：原生支持 Anthropic（Prompt Caching + Extended Thinking）、OpenAI（Responses API + Chat Completions + 推理模型）、Google Gemini、DeepSeek、Ollama 等，并按模型上下文窗口自动调节压缩阈值与缓存折扣计费；
-- **双向 MCP 与开放 Agent Skills**：内置纯 Go MCP Client（stdio 最小环境隔离 + SSRF 防护 Streamable HTTP）与 ZyHive MCP Server（`POST /api/mcp`），兼容开放 `SKILL.md`（YAML frontmatter + `scripts/` + `references/`）技能规范；
-- **持久化运行引擎与 Trace 瀑布图**：基于零 CGO 纯 Go SQLite（WAL）持久化每一次 Run、Step（模型/工具/压缩）与检查点，支持重启自动恢复、一键重试与 OpenTelemetry GenAI Trace 导出；
-- **多渠道与安全治理**：支持 Telegram、飞书和严格隔离的公开 Web 聊天；全局与成员两层工具策略（`allow` / `deny` / `ask` 审批 + `group:mcp`）、全量工具审计，以及单机备份恢复与在线更新。
+- **主流 Harness 级交互体验**：支持流式对话实时停止（`Esc` / 停止按钮，保留已生成内容）、悬浮 `/` 斜杠指令（`/compact` 手动上下文压缩、`/think`、`/doc`、`/table`、`/status` 等）、终端风格 `↑` 历史指令回溯、始终可见的折叠深度思考流、对话内高风险操作实时审批卡、`edit` 统一 Diff 预览与代码块一键复制；
+- **5 大收敛工作台与 6 套中国企业部门模板**：围绕 `工作台`、`数字团队`、`自动化与接入`、`企业知识`、`平台治理` 组织协作（旧路径全兼容重定向），内置综合行政人力、财务法务内控、销售客服、外贸供应链、研发 IT 运维、品牌新媒体 6 大部门一键部署（含岗位职责、安全边界与 SOP 技能）及企业 4 步上线清单；
+- **国产合规与前沿多模型引擎 + 自动容灾**：原生支持 DeepSeek、阿里通义千问、火山方舟（豆包）、智谱 GLM、Kimi、MiniMax、硅基流动与企业内网 Ollama/vLLM，以及 Anthropic、OpenAI（Responses API）、Google Gemini；支持主备模型自动故障转移（Failover）、Prompt 缓存命中统计与人民币（`¥`）/美元（`$`）估算费用切换；
+- **传统企业系统双向升级接入**：
+  - **下行（AI 调企业系统）**：零代码配置 HTTP 业务连接器（自动挂载为 `biz__<id>` 工具，支持内网放行、`group:biz` 权限策略、人工审批与审计）及双向 MCP Client/Server；
+  - **上行（现有系统调 AI）**：提供 OpenAI 兼容企业网关（`GET /v1/models`、`POST /v1/chat/completions`）与事件 Webhook（`POST /api/webhooks/trigger/:agentId`），让 ERP/CRM/OA/宜搭/简道云零改造接入数字员工；
+  - **企业办公渠道**：原生支持**企业微信（AES-256-CBC 加密回调）**、**钉钉（HMAC-SHA256 签名回调）**、**飞书（免公网长连接）**、Telegram 与严格隔离的公开网页客服；
+- **持久化运行引擎与岗位权限治理**：基于零 CGO 纯 Go SQLite（WAL）持久化 Run / Step / Checkpoint，支持重启恢复、耗时瀑布图与 OTel Trace 导出；内置 4 档企业岗位权限预设（`readonly` 只读咨询 / `office` 办公文秘 / `business` 业务集成 / `coding` 研发运维）、`allow`/`deny`/`ask` 实时审批与全量审计。
 
 这些能力并非都在所有配置下自动可用：模型、外部渠道和 MCP 服务需要相应凭据或地址。实验性的 `aiteam`、`SkillOpt` 与 `ACP` 模块已在架构收敛中移除，聚焦核心 AI 团队操作系统能力；完整边界见[功能状态](docs/reference/feature-status.md)。
 
