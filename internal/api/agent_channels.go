@@ -42,7 +42,8 @@ func (h *agentChannelHandler) GetChannels(c *gin.Context) {
 	for i := range result {
 		mc := make(map[string]string)
 		for k, v := range result[i].Config {
-			if strings.Contains(strings.ToLower(k), "token") || strings.Contains(strings.ToLower(k), "key") {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "token") || strings.Contains(lk, "key") || strings.Contains(lk, "secret") || strings.Contains(lk, "aes") {
 				mc[k] = maskKey(v)
 			} else {
 				mc[k] = v
@@ -85,7 +86,7 @@ func (h *agentChannelHandler) GetChannels(c *gin.Context) {
 					}
 					rc.AllowedFromUsers = append(rc.AllowedFromUsers, ui)
 				}
-			case "feishu":
+			case "feishu", "wecom", "dingtalk":
 				as := channel.NewApprovedStoreStr(pd, ch.ID)
 				for _, idStr := range strings.Split(ch.Config["allowedFrom"], ",") {
 					idStr = strings.TrimSpace(idStr)
@@ -271,6 +272,30 @@ func (h *agentChannelHandler) TestChannel(c *gin.Context) {
 		_ = h.manager.UpdateChannels(agentID, ag.Channels)
 		c.JSON(http.StatusOK, gin.H{"valid": true, "botName": botName})
 
+	case "wecom":
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+		defer cancel()
+		if err := channel.TestWeComCredentials(ctx, ch.Config); err != nil {
+			ch.Status = "error"
+			_ = h.manager.UpdateChannels(agentID, ag.Channels)
+			c.JSON(http.StatusOK, gin.H{"valid": false, "error": err.Error()})
+			return
+		}
+		ch.Status = "ok"
+		_ = h.manager.UpdateChannels(agentID, ag.Channels)
+		c.JSON(http.StatusOK, gin.H{"valid": true, "botName": "企业微信应用已连通"})
+
+	case "dingtalk":
+		if err := channel.ValidateDingTalkConfig(ch.Config); err != nil {
+			ch.Status = "error"
+			_ = h.manager.UpdateChannels(agentID, ag.Channels)
+			c.JSON(http.StatusOK, gin.H{"valid": false, "error": err.Error()})
+			return
+		}
+		ch.Status = "ok"
+		_ = h.manager.UpdateChannels(agentID, ag.Channels)
+		c.JSON(http.StatusOK, gin.H{"valid": true, "botName": "钉钉回调签名配置有效"})
+
 	default:
 		// Generic: just mark ok
 		ch.Status = "ok"
@@ -349,7 +374,7 @@ func (h *agentChannelHandler) ListPending(c *gin.Context) {
 			break
 		}
 	}
-	if chType == "feishu" {
+	if chType == "feishu" || chType == "wecom" || chType == "dingtalk" {
 		ps := channel.NewPendingStoreStr(pendingDir(ag), chID)
 		c.JSON(http.StatusOK, ps.List())
 		return
@@ -389,8 +414,8 @@ func (h *agentChannelHandler) AllowPending(c *gin.Context) {
 		ch.Config = map[string]string{}
 	}
 
-	// Feishu: string open_id
-	if ch.Type == "feishu" {
+	// String-ID enterprise channels: Feishu open_id, WeCom UserID, DingTalk staffId
+	if ch.Type == "feishu" || ch.Type == "wecom" || ch.Type == "dingtalk" {
 		existing := ch.Config["allowedFrom"]
 		ids := parseIDList(existing)
 		ids = appendUnique(ids, userIDStr)
@@ -413,14 +438,16 @@ func (h *agentChannelHandler) AllowPending(c *gin.Context) {
 		ps.Remove(userIDStr)
 
 		// Notify the user via Feishu that they have been approved
-		go func(appID, appSecret, openID string) {
-			if appID == "" || appSecret == "" || openID == "" {
-				return
-			}
-			if err := channel.SendFeishuApprovedNotice(appID, appSecret, openID); err != nil {
-				log.Printf("[api] feishu approved notice error: %v", err)
-			}
-		}(ch.Config["appId"], ch.Config["appSecret"], userIDStr)
+		if ch.Type == "feishu" {
+			go func(appID, appSecret, openID string) {
+				if appID == "" || appSecret == "" || openID == "" {
+					return
+				}
+				if err := channel.SendFeishuApprovedNotice(appID, appSecret, openID); err != nil {
+					log.Printf("[api] feishu approved notice error: %v", err)
+				}
+			}(ch.Config["appId"], ch.Config["appSecret"], userIDStr)
+		}
 
 		c.JSON(http.StatusOK, gin.H{"ok": true, "allowedFrom": ch.Config["allowedFrom"]})
 		return
@@ -502,8 +529,8 @@ func (h *agentChannelHandler) RemoveAllowed(c *gin.Context) {
 		ch.Config = map[string]string{}
 	}
 
-	// Feishu: string open_id
-	if ch.Type == "feishu" {
+	// String-ID enterprise channels: Feishu / WeCom / DingTalk
+	if ch.Type == "feishu" || ch.Type == "wecom" || ch.Type == "dingtalk" {
 		existing := ch.Config["allowedFrom"]
 		ids := parseIDList(existing)
 		filtered := make([]string, 0, len(ids))
@@ -521,7 +548,7 @@ func (h *agentChannelHandler) RemoveAllowed(c *gin.Context) {
 		as := channel.NewApprovedStoreStr(pendingDir(ag), chID)
 		as.Remove(userIDStr)
 
-		log.Printf("[channels] removed feishu user=%s from whitelist of agent=%s channel=%s", userIDStr, agentID, chID)
+		log.Printf("[channels] removed %s user=%s from whitelist of agent=%s channel=%s", ch.Type, userIDStr, agentID, chID)
 		c.JSON(http.StatusOK, gin.H{"ok": true, "allowedFrom": ch.Config["allowedFrom"]})
 		return
 	}
@@ -581,7 +608,7 @@ func (h *agentChannelHandler) DismissPending(c *gin.Context) {
 		}
 	}
 
-	if chType == "feishu" {
+	if chType == "feishu" || chType == "wecom" || chType == "dingtalk" {
 		ps := channel.NewPendingStoreStr(pendingDir(ag), chID)
 		ps.Remove(userIDStr)
 		c.JSON(http.StatusOK, gin.H{"ok": true})
