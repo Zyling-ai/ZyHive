@@ -48,7 +48,7 @@
       </span>
     </div>
 
-    <div class="chat-messages" ref="msgListRef" @scroll="onMsgListScroll">
+    <div class="chat-messages" ref="msgListRef" @scroll="onMsgListScroll" @click="onMessagesClick">
       <!-- 历史加载中 -->
       <div v-if="historyLoading" class="history-loading">
         <div class="history-loading-dots">
@@ -143,7 +143,20 @@
                 </div>
                 <!-- 详情（可展开）-->
                 <div v-if="tc._expanded" class="tool-step-body" @click.stop>
-                  <div v-if="tc.input" class="tool-section">
+                  <!-- edit 工具统一 Diff 视图（对齐主流 Harness 体验） -->
+                  <div v-if="parseEditDiff(tc)" class="tool-section">
+                    <div class="tool-label">
+                      <span>DIFF · {{ parseEditDiff(tc)!.path }}</span>
+                      <button v-if="tc.id" class="tool-audit-btn" @click.stop="openToolAuditDrawer(tc)" title="查看完整 input / output">
+                        🔍 详情
+                      </button>
+                    </div>
+                    <div class="tool-diff">
+                      <div v-for="(line, li) in parseEditDiff(tc)!.removed" :key="'r'+li" class="diff-line diff-del">- {{ line }}</div>
+                      <div v-for="(line, li) in parseEditDiff(tc)!.added" :key="'a'+li" class="diff-line diff-add">+ {{ line }}</div>
+                    </div>
+                  </div>
+                  <div v-else-if="tc.input" class="tool-section">
                     <div class="tool-label">
                       <span>INPUT</span>
                       <button v-if="tc.id" class="tool-audit-btn" @click.stop="openToolAuditDrawer(tc)" title="查看完整 input / output（含 200 KiB 以上溢出 blob）">
@@ -196,6 +209,9 @@
               <div v-if="msg.truncatedByError" class="truncated-footer">
                 <el-icon><Warning /></el-icon> 回复因错误中断，以上内容为已生成部分
               </div>
+              <div v-else-if="msg.stoppedByUser" class="stopped-footer">
+                ⏹ 已手动停止生成，以上内容已保留
+              </div>
 
               <!-- Apply card（给 agent-creation 页用） -->
               <div v-if="msg.applyData && props.applyable" class="apply-card">
@@ -223,10 +239,16 @@
                   title="检测到配置 JSON，点击应用">
                   <el-icon><Setting /></el-icon> 应用配置
                 </button>
-                <!-- Token 使用量 -->
+                <!-- Token 使用量 + 缓存命中 + 运行追踪 -->
                 <span v-if="msg.tokenUsage" class="msg-token-usage">
-                  ↑ {{ msg.tokenUsage.input.toLocaleString() }} ↓ {{ msg.tokenUsage.output.toLocaleString() }} tokens
+                  ↑ {{ msg.tokenUsage.input.toLocaleString() }} ↓ {{ msg.tokenUsage.output.toLocaleString() }}
+                  <span v-if="msg.tokenUsage.cacheRead && msg.tokenUsage.cacheRead > 0" class="msg-cache-badge" title="Prompt 缓存命中率">
+                    ⚡ 缓存 {{ calcCacheRate(msg.tokenUsage.input, msg.tokenUsage.cacheRead) }}%
+                  </span>
                 </span>
+                <router-link v-if="msg.runId" to="/automation?tab=runs" class="msg-trace-link" :title="`运行记录 ${msg.runId}`">
+                  追踪 →
+                </router-link>
               </div>
 
             </div><!-- end msg-bubble -->
@@ -255,12 +277,14 @@
       <!-- 流式占位 -->
       <div v-if="streaming" class="msg-row assistant">
         <div class="msg-col">
-          <!-- 流式思考 -->
-          <details v-if="streamThinking && showThinking" class="thinking-block" open>
+          <!-- 流式思考（始终可见可折叠，默认展开让深度推理透明可控） -->
+          <details v-if="streamThinking" class="thinking-block" :open="showThinking || !streamText">
             <summary class="thinking-summary">
-              <el-icon class="thinking-icon"><ChatRound /></el-icon> 思考中…
+              <el-icon class="thinking-icon"><ChatRound /></el-icon>
+              <span>{{ streamText ? '已完成思考' : '深度思考中…' }}</span>
+              <span class="thinking-len">{{ streamThinking.length }} 字符</span>
             </summary>
-            <pre class="thinking-content">{{ streamThinking }}<span class="blink">▊</span></pre>
+            <pre class="thinking-content">{{ streamThinking }}<span v-if="!streamText" class="blink">▊</span></pre>
           </details>
           <!-- 流式工具调用时间线 -->
           <div v-if="streamToolCalls.length" class="tool-timeline">
@@ -325,6 +349,35 @@
           </div>
         </div>
       </div>
+
+      <!-- ── 对话内高风险操作实时审批卡（对齐 Claude Code / Codex 内联审批体验）── -->
+      <div v-if="chatPendingApprovals.length" class="inline-approval-stack">
+        <div v-for="req in chatPendingApprovals" :key="req.id" class="inline-approval-card">
+          <div class="ia-head">
+            <span class="ia-badge">🛡️ 待审批操作</span>
+            <strong class="ia-title">{{ approvalActionLabel(req.toolName) }}</strong>
+            <code class="ia-tool">{{ req.toolName }}</code>
+            <span class="ia-spacer" />
+            <span class="ia-countdown">{{ approvalCountdown(req.expiresAt) }}</span>
+          </div>
+          <pre v-if="req.input" class="ia-input">{{ formatApprovalInput(req.input) }}</pre>
+          <div class="ia-actions">
+            <input
+              v-model="approvalReasons[req.id]"
+              type="text"
+              class="ia-reason"
+              placeholder="可选：填写审批备注或拒绝原因…"
+              @keydown.enter.prevent="handleInlineApproval(req.id, true)"
+            />
+            <button class="ia-btn deny" :disabled="approvalBusy[req.id]" @click="handleInlineApproval(req.id, false)">
+              ✕ 拒绝
+            </button>
+            <button class="ia-btn approve" :disabled="approvalBusy[req.id]" @click="handleInlineApproval(req.id, true)">
+              ✓ 允许执行
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- ── 图片预览弹窗 ── -->
@@ -345,6 +398,47 @@
 
     <!-- ── 输入区 ── -->
     <div v-if="!props.readOnly" class="chat-input-area">
+      <!-- ── 悬浮斜杠指令面板（输入 / 自动唤出，对齐 Claude Code / Codex / OpenCode）── -->
+      <div v-if="showSlashMenu && filteredSlashCommands.length" class="slash-menu" role="listbox">
+        <div class="slash-menu-head">快捷指令 · ↑↓ 选择 · Enter / Tab 执行</div>
+        <button
+          v-for="(cmd, ci) in filteredSlashCommands"
+          :key="cmd.cmd"
+          type="button"
+          class="slash-item"
+          :class="{ active: ci === slashActiveIdx }"
+          @mousedown.prevent="runSlashCommand(cmd)"
+          @mouseenter="slashActiveIdx = ci"
+        >
+          <span class="slash-icon">{{ cmd.icon }}</span>
+          <code class="slash-cmd">{{ cmd.cmd }}</code>
+          <span class="slash-desc">{{ cmd.desc }}</span>
+        </button>
+      </div>
+
+      <!-- ── Harness 实时状态条（上下文占用 / 一键压缩 / 缓存命中 / Esc 停止）── -->
+      <div v-if="showHarnessBar" class="harness-bar">
+        <span class="hb-item" :class="contextLevelClass" title="当前会话上下文估算（约 50k 自动压缩）">
+          📊 上下文 ~{{ fmtTokens(sessionTokenEstimate) }}
+        </span>
+        <button
+          v-if="currentSessionId && !streaming && messages.length >= 4"
+          type="button"
+          class="hb-btn"
+          :disabled="compacting"
+          @click="triggerManualCompact"
+          title="手动压缩较早对话以释放上下文与降低 Token 消耗（/compact）"
+        >
+          {{ compacting ? '🗜️ 压缩中…' : '🗜️ 压缩上下文' }}
+        </button>
+        <span v-if="lastCacheHitRate > 0" class="hb-cache" title="上一轮 Prompt 缓存命中率">
+          ⚡ 缓存命中 {{ lastCacheHitRate }}%
+        </span>
+        <span class="hb-spacer" />
+        <span v-if="streaming" class="hb-stop-hint">按 Esc 或点击停止按钮可立即中断</span>
+        <span v-else class="hb-slash-hint">输入 <code>/</code> 呼出指令</span>
+      </div>
+
       <!-- 附件预览条（图片 + 文件）-->
       <div v-if="pendingImages.length || pendingFiles.length" class="attachments-bar">
         <!-- 图片缩略图 -->
@@ -380,7 +474,7 @@
           <textarea
             ref="inputRef"
             v-model="inputText"
-            :placeholder="props.noModel ? '请先配置 AI 模型才能开始对话…' : (placeholder || '输入消息… (Enter 发送 · Shift+Enter 换行 · 支持拖拽图片/文件)')"
+            :placeholder="props.noModel ? '请先配置 AI 模型才能开始对话…' : (placeholder || '输入消息或 / 指令… (Enter 发送 · Shift+Enter 换行 · ↑ 历史指令)')"
             :disabled="streaming || historyLoading || props.noModel"
             rows="1"
             class="chat-textarea"
@@ -395,16 +489,27 @@
             <el-icon><Paperclip /></el-icon>
             <input type="file" multiple hidden @change="handleFileSelect" />
           </label>
+          <!-- 实时停止按钮（流式生成期间替换发送按钮） -->
+          <button
+            v-if="streaming"
+            type="button"
+            class="stop-btn"
+            :disabled="stopping"
+            title="立即停止本轮生成（Esc）"
+            @click="stopCurrentTurn"
+          >
+            <span class="stop-square" />
+            <span class="stop-label">{{ stopping ? '停止中' : '停止' }}</span>
+          </button>
           <!-- 发送 -->
-          <button class="send-btn" :disabled="streaming || historyLoading || props.noModel || (!inputText.trim() && !pendingImages.length && !pendingFiles.length) || pendingFiles.some(f => f.uploading)"
+          <button v-else class="send-btn" :disabled="historyLoading || props.noModel || (!inputText.trim() && !pendingImages.length && !pendingFiles.length) || pendingFiles.some(f => f.uploading)"
             @click="send">
-            <span v-if="streaming" class="spinner" />
-            <span v-else>↑</span>
+            <span>↑</span>
           </button>
         </div>
       </div>
 
-      <div class="input-hint">Enter 发送 · Shift + Enter 换行 · 支持拖拽图片/文件</div>
+      <div class="input-hint">Enter 发送 · Shift+Enter 换行 · / 快捷指令 · ↑ 回溯历史 · 拖拽文件</div>
     </div>
 
     <!-- F-03: 工具调用全量审计 drawer -->
@@ -442,8 +547,9 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive, nextTick, onMounted, onUnmounted, watch } from 'vue'
-import { chatSSE, resumeSSE, getSessionStatus, sessions as sessionsApi, tasks as tasksApi, type ChatParams } from '../api'
+import { chatSSE, resumeSSE, getSessionStatus, stopChat, compactSession, sessions as sessionsApi, tasks as tasksApi, type ChatParams } from '../api'
 import { apiURL } from '../api/base'
+import { useApprovals, approve as approveToolCall, deny as denyToolCall } from '../composables/useApprovals'
 import DispatchPanel from './DispatchPanel.vue'
 
 // ── Props ─────────────────────────────────────────────────────────────────
@@ -542,11 +648,15 @@ export interface ChatMsg {
   /** Special error: no model configured */
   noModelError?: boolean
   /** Token usage for this assistant message */
-  tokenUsage?: { input: number; output: number }
+  tokenUsage?: { input: number; output: number; cacheRead?: number }
+  /** Durable SQLite run ID for trace inspection */
+  runId?: string
   /** System-message sub-kind: 'error' renders with red tint; 'info' default gray */
   sysKind?: 'error' | 'info'
   /** Marker on an assistant bubble: the reply was truncated by an error */
   truncatedByError?: boolean
+  /** Marker on an assistant bubble: the reply was stopped by the user */
+  stoppedByUser?: boolean
 }
 
 // ── State ─────────────────────────────────────────────────────────────────
@@ -555,14 +665,274 @@ const inputText = ref('')
 const pendingImages = ref<string[]>([])
 const pendingFiles = ref<PendingFile[]>([])
 
-// ── 档位 chip（极简版：5 个硬编码，追加 hashtag 到输入末尾；system prompt 约定识别） ──
+// ── 中文企业办公常用快捷档位 chip ──
 const modeChips = [
-  { tag: '#简答', hint: '只给结论，不啰嗦' },
-  { tag: '#深思考', hint: '多步推理，展示思路' },
-  { tag: '#写代码', hint: '聚焦代码实现' },
-  { tag: '#闲聊', hint: '轻松聊天，不必严谨' },
-  { tag: '#急', hint: '优先给最快的解决方案' },
+  { tag: '#简答', hint: '直接给结论，适合高层快速决策' },
+  { tag: '#深思考', hint: '多步深度推理，完整展示分析思路' },
+  { tag: '#公文风', hint: '正式中文职场/公文/汇报邮件风格' },
+  { tag: '#表格输出', hint: '用结构化表格呈现方案、对比与清单' },
+  { tag: '#急', hint: '优先给最快可落地的处理方案' },
 ]
+
+// ── Harness 状态（实时停止 / 上下文估算 / 缓存命中 / 手动压缩 / 输入历史）──
+const stopping = ref(false)
+const compacting = ref(false)
+const sessionTokenEstimate = ref(0)
+const lastCacheHitRate = ref(0)
+const lastRunId = ref('')
+const inputHistory = ref<string[]>([])
+const historyCursor = ref(-1)
+
+const showHarnessBar = computed(() =>
+  !props.compact && (streaming.value || sessionTokenEstimate.value > 0 || lastCacheHitRate.value > 0 || messages.value.length >= 2)
+)
+
+const contextLevelClass = computed(() => {
+  if (sessionTokenEstimate.value >= 45000) return 'ctx-danger'
+  if (sessionTokenEstimate.value >= 32000) return 'ctx-warn'
+  return 'ctx-normal'
+})
+
+function fmtTokens(n: number): string {
+  if (!n || n <= 0) return '0'
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
+  return String(n)
+}
+
+function calcCacheRate(input: number, cacheRead: number): number {
+  const denom = (input || 0) + (cacheRead || 0)
+  if (denom <= 0) return 0
+  return Math.min(100, Math.round((cacheRead / denom) * 100))
+}
+
+// ── 对话内高风险操作实时审批卡（useApprovals）──
+const approvalsStore = useApprovals()
+const approvalReasons = reactive<Record<string, string>>({})
+const approvalBusy = reactive<Record<string, boolean>>({})
+const approvalNow = ref(Date.now())
+let approvalClock: ReturnType<typeof setInterval> | null = null
+
+const chatPendingApprovals = computed(() => {
+  const list = approvalsStore.pending.value || []
+  return list.filter(req => {
+    if (req.agentId !== props.agentId) return false
+    if (currentSessionId.value && req.sessionId && req.sessionId !== currentSessionId.value) return false
+    return true
+  })
+})
+
+function approvalActionLabel(toolName: string): string {
+  if (toolName === 'exec' || toolName === 'bash') return '执行系统命令'
+  if (toolName === 'write' || toolName === 'edit') return '修改工作区文件'
+  if (toolName.startsWith('biz__')) return '调用企业业务系统接口'
+  if (toolName.startsWith('mcp__')) return '调用外部 MCP 工具'
+  if (toolName === 'web_fetch' || toolName === 'browser') return '访问外部网络资源'
+  return '执行受控工具操作'
+}
+
+function approvalCountdown(expiresAt: string): string {
+  void approvalNow.value
+  const leftSec = Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000))
+  if (leftSec <= 0) return '即将超时'
+  const m = Math.floor(leftSec / 60)
+  const s = leftSec % 60
+  return m > 0 ? `剩余 ${m}分${s}秒` : `剩余 ${s}秒`
+}
+
+function formatApprovalInput(inp: any): string {
+  if (inp == null) return ''
+  try {
+    const str = typeof inp === 'string' ? inp : JSON.stringify(inp, null, 2)
+    return str.length > 600 ? str.slice(0, 600) + '\n…' : str
+  } catch {
+    return String(inp)
+  }
+}
+
+async function handleInlineApproval(id: string, allow: boolean) {
+  approvalBusy[id] = true
+  try {
+    const reason = (approvalReasons[id] || '').trim()
+    if (allow) {
+      await approveToolCall(id, reason)
+    } else {
+      await denyToolCall(id, reason || '管理员在对话中拒绝执行')
+    }
+    delete approvalReasons[id]
+  } finally {
+    approvalBusy[id] = false
+  }
+}
+
+// ── 悬浮斜杠指令面板（对齐 Claude Code / Codex / OpenCode）──
+interface SlashCmd {
+  cmd: string
+  icon: string
+  desc: string
+  run: () => void | Promise<void>
+}
+
+const slashActiveIdx = ref(0)
+
+const slashCommands: SlashCmd[] = [
+  {
+    cmd: '/compact',
+    icon: '🗜️',
+    desc: '压缩较早历史上下文，节省 Token 并提升长对话稳定性',
+    run: () => triggerManualCompact(),
+  },
+  {
+    cmd: '/think',
+    icon: '🧠',
+    desc: '开启深度思考模式（自动附带 #深思考）',
+    run: () => { inputText.value = '#深思考 '; nextTick(() => inputRef.value?.focus()) },
+  },
+  {
+    cmd: '/fast',
+    icon: '⚡',
+    desc: '极速结论模式（自动附带 #简答）',
+    run: () => { inputText.value = '#简答 '; nextTick(() => inputRef.value?.focus()) },
+  },
+  {
+    cmd: '/doc',
+    icon: '📄',
+    desc: '正式中文公文 / 邮件 / 汇报风格（#公文风）',
+    run: () => { inputText.value = '#公文风 '; nextTick(() => inputRef.value?.focus()) },
+  },
+  {
+    cmd: '/table',
+    icon: '📊',
+    desc: '以结构化对比表格呈现分析结果（#表格输出）',
+    run: () => { inputText.value = '#表格输出 '; nextTick(() => inputRef.value?.focus()) },
+  },
+  {
+    cmd: '/new',
+    icon: '✨',
+    desc: '清空当前对话，开启全新会话',
+    run: () => {
+      startNewSession()
+      emit('session-change', '')
+      inputText.value = ''
+    },
+  },
+  {
+    cmd: '/status',
+    icon: '📋',
+    desc: '查看当前会话上下文估算、缓存命中率与运行编号',
+    run: () => {
+      const parts = [
+        `会话 ID：${currentSessionId.value || '（尚未建立）'}`,
+        `上下文估算：~${fmtTokens(sessionTokenEstimate.value)} tokens`,
+        lastCacheHitRate.value > 0 ? `最近缓存命中：${lastCacheHitRate.value}%` : '最近缓存命中：暂无',
+        lastRunId.value ? `最近运行追踪 ID：${lastRunId.value}` : '',
+      ].filter(Boolean)
+      messages.value.push({ role: 'system', sysKind: 'info', text: '📋 ' + parts.join(' · ') })
+      inputText.value = ''
+      scrollBottom(true)
+    },
+  },
+  {
+    cmd: '/help',
+    icon: '❓',
+    desc: '查看所有快捷指令与快捷键说明',
+    run: () => {
+      messages.value.push({
+        role: 'system',
+        sysKind: 'info',
+        text: '快捷指令：/compact 压缩上下文 · /think 深度思考 · /fast 简答 · /doc 公文风 · /table 表格输出 · /new 新对话 · /status 会话状态。快捷键：Esc 停止生成 · ↑ 回溯上一条输入 · Shift+Enter 换行。',
+      })
+      inputText.value = ''
+      scrollBottom(true)
+    },
+  },
+]
+
+const showSlashMenu = computed(() => {
+  if (streaming.value || props.readOnly) return false
+  const t = inputText.value
+  return t.startsWith('/') && !t.includes('\n') && !t.includes(' ')
+})
+
+const filteredSlashCommands = computed(() => {
+  if (!showSlashMenu.value) return []
+  const q = inputText.value.trim().toLowerCase()
+  return slashCommands.filter(c => c.cmd.toLowerCase().startsWith(q))
+})
+
+watch(filteredSlashCommands, () => { slashActiveIdx.value = 0 })
+
+function runSlashCommand(cmd: SlashCmd) {
+  inputText.value = ''
+  nextTick(() => {
+    if (inputRef.value) inputRef.value.style.height = 'auto'
+  })
+  void cmd.run()
+}
+
+async function triggerManualCompact() {
+  if (compacting.value || streaming.value) return
+  if (!currentSessionId.value) {
+    messages.value.push({ role: 'system', sysKind: 'info', text: '当前为新会话，暂无可压缩的历史记录。' })
+    scrollBottom(true)
+    return
+  }
+  compacting.value = true
+  try {
+    const res = await compactSession(props.agentId, currentSessionId.value)
+    if (!res.compacted) {
+      messages.value.push({ role: 'system', sysKind: 'info', text: '🗜️ 当前对话轮数较少，暂无需压缩。' })
+    } else {
+      sessionTokenEstimate.value = res.tokensAfter || 0
+      messages.value.push({
+        role: 'system',
+        sysKind: 'info',
+        text: `✓ 上下文已压缩：~${fmtTokens(res.tokensBefore)} → ~${fmtTokens(res.tokensAfter)} tokens`,
+      })
+    }
+    scrollBottom(true)
+  } catch (e: any) {
+    messages.value.push({
+      role: 'system',
+      sysKind: 'error',
+      text: `⚠️ 上下文压缩失败：${e?.response?.data?.error || e?.message || '请稍后重试'}`,
+    })
+    scrollBottom(true)
+  } finally {
+    compacting.value = false
+  }
+}
+
+async function stopCurrentTurn() {
+  if (!streaming.value || stopping.value) return
+  stopping.value = true
+  try {
+    if (currentSessionId.value) {
+      await stopChat(props.agentId, currentSessionId.value).catch(() => {})
+    } else {
+      // No sessionId yet (cancelled before first done event): abort HTTP stream locally
+      abortActiveStream('user-stop')
+      const last = messages.value[messages.value.length - 1]
+      if (last && last.role === 'assistant') {
+        last.text = streamText.value
+        last.thinking = streamThinking.value || undefined
+        last.stoppedByUser = true
+      }
+      streaming.value = false
+      streamText.value = ''
+      streamThinking.value = ''
+      streamToolCalls.value = []
+    }
+  } finally {
+    setTimeout(() => { stopping.value = false }, 400)
+  }
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && streaming.value && !props.readOnly) {
+    e.preventDefault()
+    void stopCurrentTurn()
+  }
+}
 
 function appendModeChip(tag: string) {
   inputText.value = (inputText.value ? inputText.value.trim() + ' ' : '') + tag + ' '
@@ -961,6 +1331,8 @@ async function sendContinueAfterSpawn() {
 onUnmounted(() => {
   if (taskPollTimer) { clearInterval(taskPollTimer); taskPollTimer = null }
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+  if (approvalClock) { clearInterval(approvalClock); approvalClock = null }
+  window.removeEventListener('keydown', onGlobalKeydown)
   // P0.4 Abort fence — tear down in-flight SSE on unmount
   abortActiveStream('unmount')
 })
@@ -1185,13 +1557,14 @@ function renderMd(text: string): string {
   // In skill-studio, hide protocol JSON from the user — actions are handled silently
   if (props.scenario === 'skill-studio') text = filterActionBlocks(text)
 
-  // 1. 预抽取代码块（避免内层 markdown 干扰）
+  // 1. 预抽取代码块（避免内层 markdown 干扰，带一键复制按钮）
   const codeBlocks: string[] = []
   let html = text
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const highlighted = highlightCode(code, lang)
-      const header = lang ? `<div class="code-lang">${lang}</div>` : ''
+      const langLabel = lang || 'text'
+      const header = `<div class="code-header"><span class="code-lang">${langLabel}</span><button type="button" class="code-copy-btn">复制</button></div>`
       const i = codeBlocks.length
       codeBlocks.push(`<div class="code-wrap${lang ? ' lang-' + lang : ''}">${header}<pre class="code-block"><code>${highlighted}</code></pre></div>`)
       return `\x00CODEBLOCK${i}\x00`
@@ -1394,7 +1767,41 @@ const TOOL_ICONS: Record<string, string> = {
   cron: '⏱️',
 }
 function toolIcon(name: string): string {
+  if (name.startsWith('biz__')) return '🏢'
+  if (name.startsWith('mcp__')) return '🔌'
   return TOOL_ICONS[name] ?? '⚙️'
+}
+
+function parseEditDiff(tc: ToolCallEntry): { path: string; removed: string[]; added: string[] } | null {
+  if (tc.name !== 'edit' || !tc.input) return null
+  try {
+    const inp = JSON.parse(tc.input)
+    const oldStr = inp.old_string ?? inp.old_text ?? inp.oldString
+    const newStr = inp.new_string ?? inp.new_text ?? inp.newString
+    if (typeof oldStr !== 'string' && typeof newStr !== 'string') return null
+    const path = inp.file_path ?? inp.path ?? 'file'
+    const removed = typeof oldStr === 'string' && oldStr.length ? oldStr.split('\n').slice(0, 40) : []
+    const added = typeof newStr === 'string' && newStr.length ? newStr.split('\n').slice(0, 40) : []
+    return { path, removed, added }
+  } catch {
+    return null
+  }
+}
+
+function onMessagesClick(e: MouseEvent) {
+  const btn = (e.target as HTMLElement | null)?.closest?.('.code-copy-btn') as HTMLButtonElement | null
+  if (!btn) return
+  const wrap = btn.closest('.code-wrap')
+  const codeText = wrap?.querySelector('code')?.textContent ?? ''
+  if (!codeText) return
+  void navigator.clipboard?.writeText(codeText)
+  const prev = btn.textContent
+  btn.textContent = '已复制 ✓'
+  btn.classList.add('copied')
+  setTimeout(() => {
+    btn.textContent = prev || '复制'
+    btn.classList.remove('copied')
+  }, 1500)
 }
 
 function toolSummary(name: string, rawInput: string): string {
@@ -1411,6 +1818,10 @@ function toolSummary(name: string, rawInput: string): string {
     if (name === 'project_write') return inp.path ?? ''
     if (name === 'memory_search') return inp.query ?? ''
     if (name === 'show_image') return (inp.path ?? '').split('/').pop() ?? ''
+    if (name.startsWith('biz__') || name.startsWith('mcp__')) {
+      const pairs = Object.entries(inp).slice(0, 2).map(([k, v]) => `${k}=${String(v).slice(0, 24)}`)
+      return pairs.join(', ')
+    }
   } catch {}
   return ''
 }
@@ -1590,13 +2001,63 @@ function readImageFile(file: File) {
 function removeImage(i: number) { pendingImages.value.splice(i, 1) }
 
 // ── Keyboard handling ─────────────────────────────────────────────────────
-// Enter = 发送 | Shift+Enter = 换行 | IME 组词期间 (isComposing) 不拦截
+// Enter = 发送 | Shift+Enter = 换行 | / 菜单 ↑↓ Tab Enter | ↑↓ 历史指令回溯 | IME 组词期间不拦截
 function onTextareaKeydown(e: KeyboardEvent) {
+  if (e.isComposing || (e as any).keyCode === 229) return
+
+  // 1. 悬浮斜杠指令菜单导航
+  if (showSlashMenu.value && filteredSlashCommands.value.length > 0) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      slashActiveIdx.value = (slashActiveIdx.value + 1) % filteredSlashCommands.value.length
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      slashActiveIdx.value = (slashActiveIdx.value - 1 + filteredSlashCommands.value.length) % filteredSlashCommands.value.length
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      const chosen = filteredSlashCommands.value[slashActiveIdx.value] || filteredSlashCommands.value[0]
+      if (chosen) runSlashCommand(chosen)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      inputText.value = ''
+      return
+    }
+  }
+
+  // 2. 终端风格输入历史回溯（空输入框或正在回溯历史时按 ↑ / ↓）
+  if (e.key === 'ArrowUp' && inputHistory.value.length > 0 && (!inputText.value || historyCursor.value !== -1)) {
+    const el = inputRef.value
+    if (!el || el.selectionStart === 0) {
+      e.preventDefault()
+      const nextIdx = historyCursor.value === -1 ? inputHistory.value.length - 1 : Math.max(0, historyCursor.value - 1)
+      historyCursor.value = nextIdx
+      inputText.value = inputHistory.value[nextIdx] || ''
+      nextTick(autoGrow)
+      return
+    }
+  }
+  if (e.key === 'ArrowDown' && historyCursor.value !== -1) {
+    e.preventDefault()
+    if (historyCursor.value < inputHistory.value.length - 1) {
+      historyCursor.value += 1
+      inputText.value = inputHistory.value[historyCursor.value] || ''
+    } else {
+      historyCursor.value = -1
+      inputText.value = ''
+    }
+    nextTick(autoGrow)
+    return
+  }
+
   if (e.key !== 'Enter') return
   // Shift / Ctrl / Meta / Alt + Enter = 允许原生换行行为
   if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
-  // 中文输入法组词过程中不拦截 Enter (用 isComposing + keyCode 229 双保险)
-  if (e.isComposing || (e as any).keyCode === 229) return
   e.preventDefault()
   send()
 }
@@ -1607,12 +2068,28 @@ function send() {
   if (props.readOnly) return
 
   const text = inputText.value.trim()
+  // Exact slash command invocation (e.g. typed /compact and clicked Send button)
+  if (text.startsWith('/') && !pendingImages.value.length && !pendingFiles.value.length) {
+    const exact = slashCommands.find(c => c.cmd === text.toLowerCase())
+    if (exact) {
+      runSlashCommand(exact)
+      return
+    }
+  }
   const imgs = [...pendingImages.value]
   const files = [...pendingFiles.value]
   if (!text && !imgs.length && !files.length) return
   if (streaming.value) return
   // Don't send if any binary file is still uploading
   if (files.some(f => f.uploading)) return
+
+  if (text) {
+    if (inputHistory.value[inputHistory.value.length - 1] !== text) {
+      inputHistory.value.push(text)
+      if (inputHistory.value.length > 50) inputHistory.value.shift()
+    }
+    historyCursor.value = -1
+  }
 
   // Build final message text: append file contents as code blocks
   let finalText = text
@@ -1824,7 +2301,7 @@ function runChat(text: string, imgs: string[], silent = false) {
         break
       }
 
-      // ── Token 使用量 ────────────────────────────────────────────────────────
+      // ── Token 使用量 & 缓存命中 ─────────────────────────────────────────────
       case 'usage': {
         if (ev.input_tokens != null || ev.output_tokens != null) {
           const cur = messages.value[msgIdx]
@@ -1832,9 +2309,25 @@ function runChat(text: string, imgs: string[], silent = false) {
             cur.tokenUsage = {
               input: ev.input_tokens ?? 0,
               output: ev.output_tokens ?? 0,
+              cacheRead: ev.cache_read_tokens ?? 0,
             }
           }
+          if (ev.cache_read_tokens > 0) {
+            lastCacheHitRate.value = calcCacheRate(ev.input_tokens ?? 0, ev.cache_read_tokens)
+          }
         }
+        break
+      }
+
+      // ── 模型自动故障转移提示（主模型异常 → 备用模型）────────────────────────
+      case 'failover': {
+        const insertAt = Math.max(0, messages.value.length - 1)
+        messages.value.splice(insertAt, 0, {
+          role: 'system',
+          sysKind: 'info',
+          text: `🔁 ${ev.text || '主模型调用异常，已自动切换至备用模型继续处理'}`,
+        })
+        scrollBottom()
         break
       }
 
@@ -1847,22 +2340,39 @@ function runChat(text: string, imgs: string[], silent = false) {
         break
 
       case 'done':
+      case 'cancelled':
       case 'error': {
         // Capture server-side sessionId for subsequent requests
-        if (ev.type === 'done' && ev.sessionId) {
+        if ((ev.type === 'done' || ev.type === 'cancelled') && ev.sessionId) {
           const isNew = !currentSessionId.value
           currentSessionId.value = ev.sessionId
           if (isNew) emit('session-change', ev.sessionId)
+        }
+        if (ev.tokenEstimate) {
+          sessionTokenEstimate.value = ev.tokenEstimate
+        }
+        if (ev.runId) {
+          lastRunId.value = ev.runId
         }
 
         const cur = messages.value[msgIdx]!
         cur.text = streamText.value
         cur.thinking = streamThinking.value || undefined
-        // Save token usage from done event if available
-        if (ev.type === 'done' && (ev.input_tokens != null || ev.output_tokens != null)) {
+        if (ev.runId) cur.runId = ev.runId
+        if (ev.type === 'cancelled') {
+          cur.stoppedByUser = true
+          const tc = cur.toolCalls?.find(t => t.status === 'running')
+          if (tc) tc.status = 'error'
+        }
+        // Save token usage from done/cancelled event if available
+        if ((ev.type === 'done' || ev.type === 'cancelled') && (ev.input_tokens != null || ev.output_tokens != null)) {
           cur.tokenUsage = {
             input: ev.input_tokens ?? 0,
             output: ev.output_tokens ?? 0,
+            cacheRead: ev.cache_read_tokens ?? cur.tokenUsage?.cacheRead ?? 0,
+          }
+          if (cur.tokenUsage.cacheRead && cur.tokenUsage.cacheRead > 0) {
+            lastCacheHitRate.value = calcCacheRate(cur.tokenUsage.input, cur.tokenUsage.cacheRead)
           }
         }
 
@@ -2120,16 +2630,32 @@ async function reconnectIfGenerating(sessionId: string) {
         dispatchPanelRef.value?.handleEvent(ev)
         break
 
+      case 'failover': {
+        const insertAt = Math.max(0, messages.value.length - 1)
+        messages.value.splice(insertAt, 0, {
+          role: 'system',
+          sysKind: 'info',
+          text: `🔁 ${ev.text || '主模型调用异常，已自动切换至备用模型继续处理'}`,
+        })
+        scrollBottom()
+        break
+      }
+
       case 'done':
+      case 'cancelled':
       case 'error': {
-        if (ev.type === 'done' && ev.sessionId) {
+        if ((ev.type === 'done' || ev.type === 'cancelled') && ev.sessionId) {
           const isNew = !currentSessionId.value
           currentSessionId.value = ev.sessionId
           if (isNew) emit('session-change', ev.sessionId)
         }
+        if (ev.tokenEstimate) sessionTokenEstimate.value = ev.tokenEstimate
+        if (ev.runId) lastRunId.value = ev.runId
         const cur = messages.value[msgIdx]!
         cur.text = streamText.value
         cur.thinking = streamThinking.value || undefined
+        if (ev.runId) cur.runId = ev.runId
+        if (ev.type === 'cancelled') cur.stoppedByUser = true
         if (ev.type === 'error') {
           if (ev.error?.includes('no model configured')) {
             cur.noModelError = true
@@ -2165,6 +2691,9 @@ function startNewSession() {
   abortActiveStream('new-session')
   currentSessionId.value = undefined
   messages.value = []
+  sessionTokenEstimate.value = 0
+  lastCacheHitRate.value = 0
+  lastRunId.value = ''
 }
 function sendText(text: string) { fillInput(text); nextTick(send) }
 
@@ -2211,6 +2740,8 @@ defineExpose({ clearMessages, appendMessage, sendText, sendSilent, fillInput, me
 
 // ── Init ─────────────────────────────────────────────────────────────────
 onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  approvalClock = setInterval(() => { approvalNow.value = Date.now() }, 1000)
   scrollBottom()
   // On page load: if a session is already active, load messages and check ongoing background generation
   if (currentSessionId.value) {
@@ -3191,5 +3722,322 @@ onMounted(() => {
   .msg-col { max-width: 88%; }
   .chat-messages { padding: 12px 10px; gap: 10px; }
   .tool-step-summary { display: none; } /* hide summary text on mobile to save space */
+}
+
+/* ── Mainstream 2026 Harness UX Styles ──────────────────────────────────── */
+.stopped-footer {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #e2e8f0;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.msg-cache-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #059669;
+  font-weight: 500;
+}
+
+.msg-trace-link {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #64748b;
+  text-decoration: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  transition: background .12s, color .12s;
+}
+.msg-trace-link:hover {
+  background: #f1f5f9;
+  color: #18181b;
+}
+
+/* Code block header with one-click copy */
+:deep(.code-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: #1e293b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px 8px 0 0;
+}
+:deep(.code-header .code-lang) {
+  position: static;
+  padding: 0;
+  background: transparent;
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: lowercase;
+}
+:deep(.code-copy-btn) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+:deep(.code-copy-btn:hover) {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+:deep(.code-copy-btn.copied) {
+  background: #059669;
+  color: #fff;
+}
+
+/* Unified diff viewer inside edit tool cards */
+.tool-diff {
+  background: #0f172a;
+  border-radius: 6px;
+  padding: 8px 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.diff-line {
+  padding: 1px 10px;
+  white-space: pre;
+}
+.diff-del {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+.diff-add {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+}
+
+/* Inline tool approval card inside chat stream */
+.inline-approval-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.inline-approval-card {
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.12);
+}
+.ia-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.ia-badge {
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.ia-title {
+  font-size: 13px;
+  color: #1e293b;
+}
+.ia-tool {
+  font-size: 11.5px;
+  background: rgba(15, 23, 42, 0.06);
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #334155;
+}
+.ia-spacer { flex: 1; }
+.ia-countdown {
+  font-size: 11px;
+  color: #b45309;
+  font-variant-numeric: tabular-nums;
+}
+.ia-input {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #334155;
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.ia-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ia-reason {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+  outline: none;
+}
+.ia-reason:focus { border-color: #f59e0b; }
+.ia-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity .12s;
+}
+.ia-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ia-btn.approve { background: #16a34a; color: #fff; }
+.ia-btn.approve:hover:not(:disabled) { background: #15803d; }
+.ia-btn.deny { background: #fff; color: #dc2626; border: 1px solid #fca5a5; }
+.ia-btn.deny:hover:not(:disabled) { background: #fef2f2; }
+
+/* Floating slash command palette */
+.chat-input-area { position: relative; }
+.slash-menu {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: calc(100% - 4px);
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  padding: 6px;
+  z-index: 40;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.slash-menu-head {
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 4px 10px 6px;
+  border-bottom: 1px solid #f1f5f9;
+  margin-bottom: 4px;
+}
+.slash-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  color: #1e293b;
+}
+.slash-item.active,
+.slash-item:hover {
+  background: #f1f5f9;
+}
+.slash-icon { width: 18px; text-align: center; flex-shrink: 0; }
+.slash-cmd {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0f172a;
+  min-width: 78px;
+}
+.slash-desc {
+  font-size: 12px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Harness live status bar above input */
+.harness-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 2px 6px;
+  font-size: 11.5px;
+  color: #64748b;
+}
+.hb-item {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  font-variant-numeric: tabular-nums;
+}
+.hb-item.ctx-warn { background: #fef3c7; color: #b45309; }
+.hb-item.ctx-danger { background: #fee2e2; color: #dc2626; font-weight: 600; }
+.hb-btn {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #475569;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all .12s;
+}
+.hb-btn:hover:not(:disabled) { border-color: #94a3b8; color: #0f172a; }
+.hb-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.hb-cache {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #059669;
+  font-weight: 500;
+}
+.hb-spacer { flex: 1; }
+.hb-stop-hint { color: #ef4444; font-weight: 500; }
+.hb-slash-hint { color: #94a3b8; }
+.hb-slash-hint code {
+  background: #f1f5f9;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: #475569;
+}
+
+/* Real-time stop button */
+.stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  background: #dc2626;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: background .12s;
+}
+.stop-btn:hover:not(:disabled) { background: #b91c1c; }
+.stop-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.stop-square {
+  width: 8px;
+  height: 8px;
+  border-radius: 1.5px;
+  background: #fff;
+  display: inline-block;
 }
 </style>
