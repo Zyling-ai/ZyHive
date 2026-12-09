@@ -68,6 +68,7 @@ node -e '
 '
 
 scripts/verify-commit-identity.sh
+python3 scripts/scan-secrets.py
 
 if [[ "$DRY_RUN" == false ]]; then
   require_command gh

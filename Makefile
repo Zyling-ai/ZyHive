@@ -1,4 +1,4 @@
-.PHONY: build ui test check docs docs-diagrams sync-ui clean run release release-dry-run release-e2e
+.PHONY: build ui test check docs docs-diagrams scan-secrets sync-ui clean run release release-dry-run release-e2e
 
 # 版本号：优先用 git tag，否则用 commit hash
 VERSION := $(shell git describe --tags --abbrev=0 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo "dev")
@@ -26,10 +26,16 @@ check:
 	$(MAKE) sync-ui
 	git diff --no-index --exit-code -- ui/dist cmd/aipanel/ui_dist
 	$(MAKE) docs
+	$(MAKE) scan-secrets
 
 # Validate documentation links, assets, status labels, versions and secret patterns.
 docs:
 	python3 scripts/validate_docs.py
+
+# Scan tracked repository files for leaked secrets, credentials, and unsafe SSH/infra defaults.
+scan-secrets:
+	python3 scripts/test/scan_secrets_test.py
+	python3 scripts/scan-secrets.py
 
 # Rebuild the version-controlled SVG assets after editing the generator.
 docs-diagrams:

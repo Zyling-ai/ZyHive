@@ -54,7 +54,8 @@ LINK_RE = re.compile(r"!?\[[^\]]*]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
 VERSION_RE = re.compile(r"\b\d{2}\.\d{1,2}\.\d{1,2}v\d+\b")
 SECRET_PATTERNS = [
-    re.compile(r"\b(?:sk|ghp|github_pat|glpat)-?[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\b(?:sk|ghp|gho|ghu|ghs|ghr|glpat)-?[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9]{8,}(?:_[A-Za-z0-9]{8,})?"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     re.compile(r"(?i)\b(?:password|api[_ -]?key|access[_ -]?token)\s*[:=]\s*[\"']?(?!<|\$\{|example|replace|your-|留空|占位)[A-Za-z0-9_./+=-]{16,}"),
 ]
@@ -141,8 +142,10 @@ def check_markdown(errors: list[str]) -> None:
 
     # Historical material is exempt from current-version and heading rules, but
     # never exempt from credential scanning.
-    secret_files = [ROOT / "README.md", *DOCS.rglob("*.md")]
+    secret_files = [ROOT / "README.md", ROOT / "CHANGELOG.md", *DOCS.rglob("*.md")]
     for path in secret_files:
+        if not path.is_file():
+            continue
         text = path.read_text(encoding="utf-8")
         for pattern in SECRET_PATTERNS:
             if pattern.search(text):
