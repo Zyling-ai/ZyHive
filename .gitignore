@@ -34,3 +34,20 @@ agents/
 # Test helpers
 __pycache__/
 *.pyc
+
+# Secrets & credentials (never commit)
+.env
+.env.*
+!.env.example
+*.env
+credentials.env
+.secrets
+.secrets.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*

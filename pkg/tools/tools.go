@@ -197,18 +197,25 @@ func handleBash(_ context.Context, input json.RawMessage) (string, error) {
 	return string(out), nil
 }
 
-// sanitizeEnv removes sensitive env vars (API keys, secrets, tokens) from the
-// environment passed to agent subprocesses.
+// sanitizeEnv removes sensitive env vars (API keys, secrets, tokens, passwords)
+// from the environment passed to agent subprocesses.
 func sanitizeEnv(env []string) []string {
 	blocked := []string{
-		"_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_PASSWD",
-		"_PRIVATE_KEY", "_ACCESS_KEY", "_AUTH_KEY", "ANTHROPIC_", "OPENAI_",
-		"DEEPSEEK_", "OPENROUTER_",
+		"API_KEY", "APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "_PASS",
+		"PRIVATE_KEY", "ACCESS_KEY", "AUTH_KEY", "CREDENTIAL",
+		"GITHUB_PAT", "GH_TOKEN", "ANTHROPIC_", "OPENAI_",
+		"DEEPSEEK_", "OPENROUTER_", "GEMINI_", "GOOGLE_API_",
+		"AWS_SECRET", "AWS_SESSION", "AWS_ACCESS_KEY",
+		"FEISHU_APP_SECRET", "DINGTALK_APP_SECRET", "WECOM_", "TELEGRAM_BOT_TOKEN",
 	}
 	result := make([]string, 0, len(env))
 	for _, e := range env {
+		key := e
+		if eq := strings.IndexByte(e, '='); eq >= 0 {
+			key = e[:eq]
+		}
+		upper := strings.ToUpper(key)
 		sensitive := false
-		upper := strings.ToUpper(e)
 		for _, b := range blocked {
 			if strings.Contains(upper, b) {
 				sensitive = true
@@ -264,7 +271,8 @@ func handleGrep(_ context.Context, input json.RawMessage) (string, error) {
 	if p.Recursive {
 		args = append(args, "-r")
 	}
-	cmd := exec.Command("grep", append(args, p.Pattern, p.Path)...)
+	// Use -e and -- so patterns or paths starting with '-' cannot be parsed as grep flags.
+	cmd := exec.Command("grep", append(args, "-e", p.Pattern, "--", p.Path)...)
 	out, err := cmd.CombinedOutput()
 	output := strings.TrimRight(string(out), "\n")
 	if err != nil {

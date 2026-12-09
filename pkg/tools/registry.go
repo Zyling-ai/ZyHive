@@ -115,10 +115,13 @@ func NewSkillStudio(workspaceDir, agentDir, agentID, skillID string) *Registry {
 		agentDir:     agentDir,
 		agentID:      agentID,
 	}
-	allowedPrefix := filepath.Join(workspaceDir, "skills", skillID)
+	allowedPrefix, allowedPrefixErr := skill.SkillDir(workspaceDir, skillID)
 
 	// Sandboxed write: only allowed within skills/{skillID}/
 	r.register(writeToolDef, func(ctx context.Context, input json.RawMessage) (string, error) {
+		if allowedPrefixErr != nil {
+			return "", fmt.Errorf("🚫 沙箱限制：无效的 skill id %q", skillID)
+		}
 		resolved, err := r.resolveFilePathInInput(input, "file_path")
 		if err != nil {
 			return "", err
@@ -137,6 +140,9 @@ func NewSkillStudio(workspaceDir, agentDir, agentID, skillID string) *Registry {
 
 	// Sandboxed edit: only allowed within skills/{skillID}/
 	r.register(editToolDef, func(ctx context.Context, input json.RawMessage) (string, error) {
+		if allowedPrefixErr != nil {
+			return "", fmt.Errorf("🚫 沙箱限制：无效的 skill id %q", skillID)
+		}
 		resolved, err := r.resolveFilePathInInput(input, "file_path")
 		if err != nil {
 			return "", err
@@ -439,11 +445,13 @@ func (r *Registry) handleReportResult(_ context.Context, input json.RawMessage) 
 			ProjectID: p.ProjectID,
 			Type:      ft,
 		}
-		// Get file size from project
+		// Get file size from project (confined to project files dir)
 		if p.ProjectID != "" && r.projectMgr != nil {
 			if proj, ok := r.projectMgr.Get(p.ProjectID); ok {
-				if data, err := os.ReadFile(filepath.Join(proj.FilesDir, f.Path)); err == nil {
-					a.Size = len(data)
+				if confined, err := safefs.ConfineToBase(proj.FilesDir, f.Path); err == nil {
+					if data, err := os.ReadFile(confined); err == nil {
+						a.Size = len(data)
+					}
 				}
 			}
 		}
@@ -604,10 +612,9 @@ func (r *Registry) handleProjectRead(_ context.Context, input json.RawMessage) (
 	if !ok {
 		return "", fmt.Errorf("项目 %q 不存在", p.ProjectID)
 	}
-	fullPath := filepath.Join(proj.FilesDir, filepath.Clean(p.FilePath))
-	// safety: must remain within project dir
-	if !strings.HasPrefix(fullPath, proj.FilesDir) {
-		return "", fmt.Errorf("路径越界")
+	fullPath, err := safefs.ConfineToBase(proj.FilesDir, p.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("路径越界: %w", err)
 	}
 	data, err := os.ReadFile(fullPath)
 	if err != nil {
@@ -641,9 +648,9 @@ func (r *Registry) handleProjectWrite(_ context.Context, input json.RawMessage) 
 	if !proj.CanWrite(r.agentID) {
 		return "", fmt.Errorf("🚫 权限不足：你没有编辑项目 %q 的权限", p.ProjectID)
 	}
-	fullPath := filepath.Join(proj.FilesDir, filepath.Clean(p.FilePath))
-	if !strings.HasPrefix(fullPath, proj.FilesDir) {
-		return "", fmt.Errorf("路径越界")
+	fullPath, err := safefs.ConfineToBase(proj.FilesDir, p.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("路径越界: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 		return "", err
@@ -674,13 +681,22 @@ func (r *Registry) handleProjectGlob(_ context.Context, input json.RawMessage) (
 	if pattern == "" {
 		pattern = "*"
 	}
+	if filepath.IsAbs(pattern) || hasPathTraversalSegment(pattern) {
+		return "", fmt.Errorf("路径越界: pattern must stay inside project")
+	}
 	matches, err := filepath.Glob(filepath.Join(proj.FilesDir, pattern))
 	if err != nil {
 		return "", err
 	}
 	var lines []string
 	for _, m := range matches {
-		rel, _ := filepath.Rel(proj.FilesDir, m)
+		rel, err := filepath.Rel(proj.FilesDir, m)
+		if err != nil {
+			continue
+		}
+		if _, err := safefs.ConfineToBase(proj.FilesDir, rel); err != nil {
+			continue
+		}
 		info, _ := os.Stat(m)
 		if info != nil && !info.IsDir() {
 			lines = append(lines, fmt.Sprintf("%s (%d bytes)", rel, info.Size()))
@@ -876,10 +892,32 @@ func (r *Registry) handleGrepWS(ctx context.Context, input json.RawMessage) (str
 	return handleGrep(ctx, rewritten)
 }
 
+func hasPathTraversalSegment(pattern string) bool {
+	if strings.ContainsRune(pattern, 0) {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(pattern, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Registry) handleGlobWS(ctx context.Context, input json.RawMessage) (string, error) {
 	// If base_dir is empty, default to "." (workspace root)
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(input, &m); err == nil {
+		if rawPat, ok := m["pattern"]; ok {
+			var pat string
+			if err := json.Unmarshal(rawPat, &pat); err == nil && r.workspaceDir != "" {
+				if filepath.IsAbs(pat) || hasPathTraversalSegment(pat) {
+					return "", fmt.Errorf("pattern %q escapes workspace", pat)
+				}
+			}
+		}
 		if _, ok := m["base_dir"]; !ok {
 			b, _ := json.Marshal(".")
 			m["base_dir"] = b
@@ -892,7 +930,20 @@ func (r *Registry) handleGlobWS(ctx context.Context, input json.RawMessage) (str
 	if err != nil {
 		return "", err
 	}
-	return handleGlob(ctx, rewritten)
+	out, err := handleGlob(ctx, rewritten)
+	if err != nil || out == "" || r.workspaceDir == "" {
+		return out, err
+	}
+	var confined []string
+	for _, match := range strings.Split(out, "\n") {
+		if match == "" {
+			continue
+		}
+		if _, err := r.resolvePath(match); err == nil {
+			confined = append(confined, match)
+		}
+	}
+	return strings.Join(confined, "\n"), nil
 }
 
 // handleBashWS runs bash commands in the agent's workspace directory,
@@ -1029,7 +1080,11 @@ func (r *Registry) handleSelfInstallSkill(_ context.Context, input json.RawMessa
 		return "", fmt.Errorf("write skill: %w", err)
 	}
 	// Write SKILL.md
-	skillMdPath := filepath.Join(r.workspaceDir, "skills", p.ID, "SKILL.md")
+	skillDir, err := skill.SkillDir(r.workspaceDir, p.ID)
+	if err != nil {
+		return "", fmt.Errorf("resolve skill dir: %w", err)
+	}
+	skillMdPath := filepath.Join(skillDir, "SKILL.md")
 	promptContent := p.PromptContent
 	if promptContent == "" {
 		promptContent = fmt.Sprintf("# %s\n\n%s\n", p.Name, p.Description)
@@ -1195,13 +1250,15 @@ func (r *Registry) handleAgentSpawn(_ context.Context, input json.RawMessage) (s
 		}
 	}
 
-	// Build Attachments — resolve workspace_file paths if needed
+	// Build Attachments — resolve workspace_file paths within workspace boundary
 	attachments := make([]subagent.Attachment, 0, len(p.Attachments))
 	for _, a := range p.Attachments {
 		content := a.Content
 		if content == "" && a.Path != "" {
-			// Read file from spawner's workspace
-			absPath := filepath.Join(r.workspaceDir, filepath.Clean(a.Path))
+			absPath, err := r.resolvePath(a.Path)
+			if err != nil {
+				return "", fmt.Errorf("附件路径越界 %q: %w", a.Path, err)
+			}
 			data, err := os.ReadFile(absPath)
 			if err != nil {
 				return "", fmt.Errorf("读取附件文件失败 %q: %v", a.Path, err)

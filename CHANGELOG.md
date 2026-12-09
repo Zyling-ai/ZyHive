@@ -555,7 +555,7 @@ nonce eviction / 高基数指标 / RFC 4180 CSV / etc.
 
 ### Production adversarial smoke (10 个攻击向量)
 
-直接对 staging (<REDACTED_STAGING_IP>) 跑：
+直接对 staging 环境跑：
 
 | 编号 | 攻击 | v25 行为 | v26 行为 |
 |------|------|---------|---------|
@@ -615,7 +615,7 @@ CSV 对账、移动端、真 staging demo 9 步、清掉 GitHub PAT + 生产 roo
   - 0 新 npm 依赖
 
 * **P3-S5 Genesis demo** — `docs/labs/aiteam/aiteam-genesis-demo.md`
-  - 9 step 实跑 staging 真数据（v25-rc2 26.5.10v25-rc2 @ <REDACTED_STAGING_IP>）
+  - 9 step 实跑 staging 真数据（v25-rc2 26.5.10v25-rc2）
   - alice 5.9 USDT, bob 10.1 USDT, payroll counter 2, audit 3 entries
   - CoinGecko 实时 FX (CNY=6.79, fetched 2026-05-11)
   - 完整 curl 复现 snippet
@@ -629,9 +629,9 @@ CSV 对账、移动端、真 staging demo 9 步、清掉 GitHub PAT + 生产 roo
   - 仓库所有者需 GitHub UI revoke 这个 PAT
 
 * **B017 生产 root 密码清理** — `scripts/deploy-hive.sh` + `release.sh`
-  - 删硬编码 `PASSWORD="${HIVE_ROOT_PASS:-<REDACTED_ROOT_PASS>}"` 默认值
+  - 删硬编码 `PASSWORD="${HIVE_ROOT_PASS:-<REDACTED>}"` 默认值（原明文口令已脱敏清理）
   - 改为强制 env var（`${HIVE_ROOT_PASS:?...}` fail-fast）
-  - 仓库所有者需立即改 <REDACTED_PROD_HOST> root 密码 + 切到 SSH key
+  - 仓库所有者需立即改生产服务器 root 密码 + 切到 SSH key
 
 ### 兼容性
 
@@ -655,11 +655,11 @@ CSV 对账、移动端、真 staging demo 9 步、清掉 GitHub PAT + 生产 roo
 
 ### 待用户手动跟进（agent 工具能力外）
 
-1. 🔴 GitHub UI revoke 旧 PAT `<REDACTED_GITHUB_PAT>...`
-2. 🔴 SSH 到 <REDACTED_PROD_HOST> 改 root 密码 + 切 SSH key auth
+1. 🔴 GitHub UI revoke 旧 PAT（前缀已脱敏）
+2. 🔴 SSH 到生产服务器改 root 密码 + 切 SSH key auth
 3. 🟡 GitHub Secrets 添加 `HIVE_ROOT_PASS` + `AWS_*` + `ZYHIVE_STAGING_TOKEN`
 4. 🟡 走 GHSA 流程申报 B001-B004
-5. 🟡 检查 <REDACTED_PROD_HOST> auth.log 排查密码泄漏期间可疑登录
+5. 🟡 检查生产服务器 auth.log 排查密码泄漏期间可疑登录
 
 ---
 
@@ -1574,7 +1574,7 @@ export ZYHIVE_EXPERIMENTAL_PROMPTDEF=1
 
 - Go 1.25.10 完全向前兼容 1.22 代码（无 syntax/API 变化）
 - CI / staging deploy workflow 同步更新 Go 版本
-- 现有 <REDACTED_PROD_HOST> 部署不动；下次 `deploy-hive.sh` 跑会自动用新 Go
+- 现有生产部署不动；下次部署会自动用新 Go
 - 主线测试（B001-B004 安全回归 + 现有所有）保持全绿
 - govulncheck 现在线上 0 已知 CVE（之前 36 个）
 
@@ -1606,7 +1606,7 @@ aiteam 是 ZyHive 在主线之上的"AI 自治经济体"实验路线（PR-001 ~ 
   + `any` 布尔。供 UI 决定菜单可见性。
 * **新部署管线**：
   * `scripts/deploy-aws.sh` — ARM64 staging 热部署
-    (region=ap-east-1, <REDACTED_INSTANCE_ID>, t4g.small Ubuntu 22.04 arm64)
+    (region=ap-east-1, <staging-instance-id>, t4g.small Ubuntu 22.04 arm64)
     走 EC2 Instance Connect 推 ed25519 公钥 + SCP + systemd 重启
   * `scripts/test/smoke-aiteam.sh` — 全链路烟雾测试
     (version/healthz/readyz/flags/gated-404/main-line-unaffected)
@@ -1621,8 +1621,8 @@ aiteam 是 ZyHive 在主线之上的"AI 自治经济体"实验路线（PR-001 ~ 
   - 所有 `/api/aiteam/*` 路由 404
   - 不注册任何 aiteam 工具
   - 不增加任何主路径开销
-- 现有 <REDACTED_PROD_HOST> 生产部署 **不受影响**，AWS <REDACTED_STAGING_IP> 是
-  独立 staging。
+- 现有生产部署 **不受影响**，AWS staging 是
+  独立环境。
 - 主线测试（包括 B001-B004 安全回归）保持全绿。
 
 ### 升级建议

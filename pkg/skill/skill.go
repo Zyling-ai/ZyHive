@@ -10,11 +10,13 @@ package skill
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/Zyling-ai/zyhive/pkg/safefs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -44,8 +46,14 @@ type frontmatter struct {
 	AllowedTools any    `yaml:"allowed-tools"`
 }
 
-func skillDir(workspaceDir, skillID string) string {
-	return filepath.Join(workspaceDir, "skills", skillID)
+// SkillDir validates skillID as a single safe path segment and returns the
+// confined directory path under {workspaceDir}/skills/{skillID}.
+func SkillDir(workspaceDir, skillID string) (string, error) {
+	dir, err := safefs.ConfineResource(filepath.Join(workspaceDir, "skills"), skillID)
+	if err != nil {
+		return "", fmt.Errorf("invalid skill id %q: %w", skillID, err)
+	}
+	return dir, nil
 }
 
 // ParseFrontmatter extracts YAML frontmatter from a SKILL.md document and
@@ -145,7 +153,10 @@ func ScanSkills(workspaceDir string) ([]Meta, error) {
 // ReadSkill reads a single skill's metadata from skill.json and/or SKILL.md
 // YAML frontmatter. A folder containing only a standard SKILL.md is fully valid.
 func ReadSkill(workspaceDir, skillID string) (*Meta, error) {
-	dir := skillDir(workspaceDir, skillID)
+	dir, err := SkillDir(workspaceDir, skillID)
+	if err != nil {
+		return nil, err
+	}
 	jsonPath := filepath.Join(dir, "skill.json")
 	mdPath := filepath.Join(dir, "SKILL.md")
 
@@ -210,7 +221,10 @@ func ReadSkill(workspaceDir, skillID string) (*Meta, error) {
 
 // WriteSkill writes skill.json for a skill (creates directories if needed).
 func WriteSkill(workspaceDir string, meta Meta) error {
-	dir := skillDir(workspaceDir, meta.ID)
+	dir, err := SkillDir(workspaceDir, meta.ID)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -223,13 +237,21 @@ func WriteSkill(workspaceDir string, meta Meta) error {
 
 // RemoveSkill deletes the skill directory (and all its files).
 func RemoveSkill(workspaceDir, skillID string) error {
-	return os.RemoveAll(skillDir(workspaceDir, skillID))
+	dir, err := SkillDir(workspaceDir, skillID)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }
 
 // SkillPrompt reads SKILL.md for a skill and returns its content.
-// Returns "" if the file does not exist.
+// Returns "" if the file does not exist or skillID is invalid.
 func SkillPrompt(workspaceDir, skillID string) string {
-	mdPath := filepath.Join(skillDir(workspaceDir, skillID), "SKILL.md")
+	dir, err := SkillDir(workspaceDir, skillID)
+	if err != nil {
+		return ""
+	}
+	mdPath := filepath.Join(dir, "SKILL.md")
 	data, err := os.ReadFile(mdPath)
 	if err != nil {
 		return ""

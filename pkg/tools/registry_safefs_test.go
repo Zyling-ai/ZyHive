@@ -17,6 +17,8 @@ import (
 	"testing"
 
 	"github.com/Zyling-ai/zyhive/pkg/artifact"
+	"github.com/Zyling-ai/zyhive/pkg/project"
+	"github.com/Zyling-ai/zyhive/pkg/subagent"
 )
 
 func newRegistryAt(t *testing.T) (*Registry, string) {
@@ -280,5 +282,157 @@ func TestShowImageRejectsPathOutsideWorkspace(t *testing.T) {
 	_, err := r.handleShowImage(context.Background(), mustJSON(map[string]any{"path": outsidePath}))
 	if err == nil || !strings.Contains(err.Error(), "outside workspace") {
 		t.Fatalf("outside image path should be rejected, got %v", err)
+	}
+}
+
+func TestGrepRejectsFlagInjectionViaLeadingDashPattern(t *testing.T) {
+	r, ws := newRegistryAt(t)
+	target := filepath.Join(ws, "notes.txt")
+	if err := os.WriteFile(target, []byte("normal line\n-V literal match\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// If grep did not pass "-e", "-V" would print grep's version instead of searching the file.
+	out, err := r.handleGrepWS(context.Background(), mustJSON(map[string]any{
+		"pattern": "-V",
+		"path":    "notes.txt",
+	}))
+	if err != nil {
+		t.Fatalf("grep with leading-dash pattern failed: %v", err)
+	}
+	if !strings.Contains(out, "-V literal match") {
+		t.Fatalf("expected literal match for '-V', got: %q", out)
+	}
+	if strings.Contains(strings.ToLower(out), "gnu grep") || strings.Contains(strings.ToLower(out), "bsd grep") {
+		t.Fatalf("grep interpreted pattern as CLI flag: %q", out)
+	}
+}
+
+func TestGlobRejectsTraversalPattern(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	if err := os.MkdirAll(ws, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "outside.txt"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := New(ws, root, "agent-1")
+	_, err := r.handleGlobWS(context.Background(), mustJSON(map[string]any{
+		"pattern": "../*",
+	}))
+	if err == nil {
+		t.Fatal("glob with '../' traversal pattern should be rejected")
+	}
+}
+
+func TestProjectToolsRejectSiblingPrefixAndTraversal(t *testing.T) {
+	root := t.TempDir()
+	pm := project.NewManager(root)
+	if _, err := pm.Create(project.CreateOpts{ID: "proj", Name: "Proj", Editors: []string{"agent-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.Create(project.CreateOpts{ID: "proj-secret", Name: "Secret"}); err != nil {
+		t.Fatal(err)
+	}
+	secretProj, _ := pm.Get("proj-secret")
+	if err := os.WriteFile(filepath.Join(secretProj.FilesDir, "top.txt"), []byte("TOPSECRET"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	r, _ := newRegistryAt(t)
+	r.agentID = "agent-1"
+	r.WithProjectAccess(pm)
+
+	if _, err := r.handleProjectRead(context.Background(), mustJSON(map[string]any{
+		"project_id": "proj",
+		"file_path":  "../proj-secret/top.txt",
+	})); err == nil {
+		t.Fatal("project_read allowed sibling-prefix traversal")
+	}
+	if _, err := r.handleProjectWrite(context.Background(), mustJSON(map[string]any{
+		"project_id": "proj",
+		"file_path":  "../proj-secret/pwn.txt",
+		"content":    "evil",
+	})); err == nil {
+		t.Fatal("project_write allowed sibling-prefix traversal")
+	}
+	if _, err := r.handleProjectGlob(context.Background(), mustJSON(map[string]any{
+		"project_id": "proj",
+		"pattern":    "../proj-secret/*",
+	})); err == nil {
+		t.Fatal("project_glob allowed traversal pattern")
+	}
+}
+
+func TestSelfSkillToolsRejectTraversalIDs(t *testing.T) {
+	r, ws := newRegistryAt(t)
+	marker := filepath.Join(ws, "SOUL.md")
+	if err := os.WriteFile(marker, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.handleSelfInstallSkill(context.Background(), mustJSON(map[string]any{
+		"id":   "../escape",
+		"name": "Evil",
+	})); err == nil {
+		t.Fatal("self_install_skill accepted traversal id")
+	}
+	if _, err := r.handleSelfUninstallSkill(context.Background(), mustJSON(map[string]any{
+		"id": "../..",
+	})); err == nil {
+		t.Fatal("self_uninstall_skill accepted traversal id")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("workspace file damaged by traversal skill id: %v", err)
+	}
+}
+
+func TestAgentSpawnRejectsOutsideAttachmentPath(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	if err := os.MkdirAll(ws, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "outside.env"), []byte("SECRET=1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := New(ws, root, "agent-1")
+	r.WithSubagentManager(subagent.New(func(ctx context.Context, agentID, model, sessionID, parentSessionID, task string) <-chan subagent.RunEvent {
+		ch := make(chan subagent.RunEvent)
+		close(ch)
+		return ch
+	}, filepath.Join(root, "subagents")))
+
+	_, err := r.handleAgentSpawn(context.Background(), mustJSON(map[string]any{
+		"agentId": "explore",
+		"task":    "read attachment",
+		"attachments": []map[string]any{
+			{"name": "leak", "path": "../outside.env"},
+		},
+	}))
+	if err == nil {
+		t.Fatal("agent_spawn allowed reading attachment outside workspace")
+	}
+}
+
+func TestSanitizeEnvStripsSecretsAndKeepsSafeVars(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/home/user",
+		"HIVE_ROOT_PASS=dummy-value",
+		"PASSWORD=dummy-value",
+		"API_KEY=dummy-value",
+		"GITHUB_PAT=dummy-value",
+		"GH_TOKEN=dummy-value",
+		"AWS_SECRET_ACCESS_KEY=dummy-value",
+		"GEMINI_API_KEY=dummy-value",
+		"FEISHU_APP_SECRET=dummy-value",
+	}
+	got := sanitizeEnv(in)
+	joined := strings.Join(got, "\n")
+	if !strings.Contains(joined, "PATH=/usr/bin:/bin") || !strings.Contains(joined, "HOME=/home/user") {
+		t.Fatalf("sanitizeEnv dropped safe vars: %v", got)
+	}
+	if len(got) != 2 {
+		t.Fatalf("sanitizeEnv leaked sensitive vars: %v", got)
 	}
 }

@@ -140,6 +140,10 @@ jobs:
         run: bash scripts/test/release-supply-chain.sh
       - name: Draft-first release gate contracts
         run: python3 scripts/test/release_draft_gate_test.py
+      - name: Secret scanner self-tests
+        run: python3 scripts/test/scan_secrets_test.py
+      - name: Scan repository for secrets and unsafe credentials
+        run: python3 scripts/scan-secrets.py
 
   docs:
     name: Documentation (links / assets / status / secrets)
@@ -149,6 +153,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate documentation
         run: python3 scripts/validate_docs.py
+      - name: Scan repository for secrets and unsafe credentials
+        run: python3 scripts/scan-secrets.py
 
   release-smoke:
     name: Release E2E (install / API / update)

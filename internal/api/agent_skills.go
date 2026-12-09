@@ -13,9 +13,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/Zyling-ai/zyhive/pkg/agent"
+	"github.com/Zyling-ai/zyhive/pkg/safefs"
 	"github.com/Zyling-ai/zyhive/pkg/skill"
+	"github.com/gin-gonic/gin"
 )
 
 type agentSkillHandler struct {
@@ -66,6 +67,10 @@ func (h *agentSkillHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "meta.id is required"})
 		return
 	}
+	if err := safefs.ValidateResourceID(meta.ID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid meta.id"})
+		return
+	}
 	if meta.Version == "" {
 		meta.Version = "1.0.0"
 	}
@@ -83,7 +88,12 @@ func (h *agentSkillHandler) Create(c *gin.Context) {
 	}
 
 	// Write SKILL.md
-	skillMdPath := filepath.Join(ag.WorkspaceDir, "skills", meta.ID, "SKILL.md")
+	skillDir, err := skill.SkillDir(ag.WorkspaceDir, meta.ID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid meta.id"})
+		return
+	}
+	skillMdPath := filepath.Join(skillDir, "SKILL.md")
 	promptContent := req.PromptContent
 	if promptContent == "" {
 		promptContent = fmt.Sprintf("# %s\n\n%s\n", meta.Name, meta.Description)
@@ -113,6 +123,10 @@ func (h *agentSkillHandler) Update(c *gin.Context) {
 		return
 	}
 	skillID := c.Param("skillId")
+	if err := safefs.ValidateResourceID(skillID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid skillId"})
+		return
+	}
 
 	meta, err := skill.ReadSkill(ag.WorkspaceDir, skillID)
 	if err != nil {
@@ -158,6 +172,10 @@ func (h *agentSkillHandler) Delete(c *gin.Context) {
 		return
 	}
 	skillID := c.Param("skillId")
+	if err := safefs.ValidateResourceID(skillID); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid skillId"})
+		return
+	}
 
 	if err := skill.RemoveSkill(ag.WorkspaceDir, skillID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
